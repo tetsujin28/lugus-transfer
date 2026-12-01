@@ -98,4 +98,5 @@ for L in ["fr", "en", "es"]:
     readme("link", "send_link", L)
     readme("choose", "recv_choose", L)
     readme("received", "recv_done", L)
+    readme("progress", "send_progress", L)   # page d'accueil du site
 print("images écrites dans", GUIDE, "et", SHOTS)
