@@ -219,6 +219,10 @@ impl Incoming {
         };
         if let Some(expected) = sender_full_hash {
             if expected != verified.blake3 {
+                // Relu en entier, mais ce n'est pas la source : rien n'est vérifié.
+                if let Some(progress) = progress {
+                    take_back(progress, self.size);
+                }
                 self.forget_progress();
                 return Err(invalid(format!(
                     "{} : hash du fichier différent de la source",
@@ -259,8 +263,17 @@ pub fn hash_file(path: &Path, progress: Option<&AtomicU64>) -> io::Result<Verifi
     verify(path, size, None, progress).map_err(|err| with_path(err, path))
 }
 
+/// Retire `bytes` d'un compteur d'avancement, sans passer sous zéro.
+fn take_back(progress: &AtomicU64, bytes: u64) {
+    let _ = progress.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |current| {
+        Some(current.saturating_sub(bytes))
+    });
+}
+
 /// Relit `size` octets sans cache, calcule BLAKE3 et xxHash64 et, si
 /// `blocks` est fourni, compare chaque bloc de `BLOCK_SIZE` à son hash.
+/// `progress` compte les octets relus ; si la relecture échoue, ils en sont
+/// retirés : une relecture ratée ne compte pas comme vérifiée.
 fn verify(
     path: &Path,
     size: u64,
@@ -274,12 +287,14 @@ fn verify(
     let mut block = blake3::Hasher::new();
     let mut filled = 0u64;
     let mut index = 0usize;
+    let mut counted = 0u64;
 
     let outcome = rawio::read_sized(&mut reader, size, &mut buffer, |chunk| {
         full.update(chunk);
         xxh.update(chunk);
         if let Some(progress) = progress {
             progress.fetch_add(chunk.len() as u64, Ordering::Relaxed);
+            counted += chunk.len() as u64;
         }
         let Some(expected) = blocks else {
             return Ok(());
@@ -308,6 +323,11 @@ fn verify(
         Ok(())
     });
 
+    if outcome.is_err() {
+        if let Some(progress) = progress {
+            take_back(progress, counted);
+        }
+    }
     match outcome {
         Ok(()) => Ok(Verified {
             blake3: *full.finalize().as_bytes(),
@@ -542,7 +562,12 @@ mod tests {
         file.write_all(b"X").unwrap();
         drop(file);
 
-        assert!(incoming.finish(None, None).is_err());
+        // Erreur de données (pas d'entrées-sorties) : seul ce fichier échoue,
+        // et ce qui a été relu ne compte pas comme vérifié.
+        let progress = AtomicU64::new(0);
+        let err = incoming.finish(None, Some(&progress)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        assert_eq!(progress.load(Ordering::Relaxed), 0);
         // Après un échec, la nouvelle tentative repart de zéro.
         let retry = partial(&base, &entry(data.len()));
         assert_eq!(retry.offset(), 0);
@@ -573,7 +598,29 @@ mod tests {
             Incoming::open(&base, &entry(3)).unwrap(),
             Opened::Present(_)
         ));
-        assert!(Incoming::open(&base, &entry(4)).is_err());
+        // Même nom, autre taille : reconnu comme tel, pour ne pas écraser.
+        let err = Incoming::open(&base, &entry(4))
+            .err()
+            .expect("refus attendu");
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        fs::remove_dir_all(&base).unwrap();
+    }
+
+    #[test]
+    fn hash_different_from_source_is_not_counted_as_verified() {
+        let base = temp_dir("autre-hash");
+        let data = sample(5000);
+        let mut incoming = partial(&base, &entry(data.len()));
+        send_blocks(&mut incoming, &data, 0, 1);
+
+        let progress = AtomicU64::new(10);
+        let err = incoming
+            .finish(Some([9u8; 32]), Some(&progress))
+            .unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidData);
+        // Les 10 octets d'avant (autres fichiers) restent comptés.
+        assert_eq!(progress.load(Ordering::Relaxed), 10);
+        assert!(!base.join("A001/clip.mov").exists());
         fs::remove_dir_all(&base).unwrap();
     }
 }

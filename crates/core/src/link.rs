@@ -1,4 +1,4 @@
-//! Format du lien : `lugus://r/<clé>?v=1`.
+//! Format du lien : `lugus://r/<clé>?v=2`.
 //!
 //! `<clé>` est la clé publique Ed25519 éphémère de l'émetteur (32 octets),
 //! écrite en z-base-32 (52 caractères), comme le fait pkarr. C'est aussi le nom
@@ -171,7 +171,7 @@ mod tests {
         let link = LugusLink::new(sample_key());
         let text = link.to_string();
         assert!(text.starts_with("lugus://r/"));
-        assert!(text.ends_with("?v=1"));
+        assert!(text.ends_with("?v=2"));
         let parsed: LugusLink = text.parse().unwrap();
         assert_eq!(parsed, link);
     }
@@ -204,7 +204,17 @@ mod tests {
     #[test]
     fn rejects_future_version() {
         let link = LugusLink::new(sample_key());
-        let text = format!("lugus://r/{}?v=2", link.encode_key());
+        let text = format!("lugus://r/{}?v=3", link.encode_key());
+        assert!(matches!(
+            text.parse::<LugusLink>().unwrap_err(),
+            LinkError::UnsupportedVersion(_)
+        ));
+    }
+
+    #[test]
+    fn rejects_link_of_lugus_0_3() {
+        let link = LugusLink::new(sample_key());
+        let text = format!("lugus://r/{}?v=1", link.encode_key());
         assert!(matches!(
             text.parse::<LugusLink>().unwrap_err(),
             LinkError::UnsupportedVersion(_)

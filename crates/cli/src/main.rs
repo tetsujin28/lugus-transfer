@@ -11,9 +11,10 @@ use std::time::Instant;
 use anyhow::{anyhow, Context, Result};
 use clap::{Parser, Subcommand};
 use lugus_core::code::{self, AccessCode};
+use lugus_core::protocol::FailReason;
 use lugus_transfer::power::EndAction;
 use lugus_transfer::session::{
-    run_receiver, run_sender, Emit, Event, ReceiveOptions, SendOptions, SenderCommand,
+    run_receiver, run_sender, Emit, Event, FailedEntry, ReceiveOptions, SendOptions, SenderCommand,
 };
 use lugus_transfer::{SourceSpec, DEFAULT_PARALLEL_FILES};
 use tokio::sync::mpsc;
@@ -119,6 +120,28 @@ async fn main() -> Result<()> {
     }
 }
 
+/// Raison d'un échec, en clair.
+fn reason_label(reason: FailReason) -> &'static str {
+    match reason {
+        FailReason::SourceChanged => "modifié chez l'expéditeur depuis la création du lien",
+        FailReason::SourceUnreadable => "illisible chez l'expéditeur",
+        FailReason::ExistsDifferent => "un fichier différent du même nom existe déjà à destination",
+        FailReason::VerifyFailed => "la relecture du disque ne correspond pas à la source",
+    }
+}
+
+/// Liste des fichiers en échec, pour le bilan de fin.
+fn print_failed(failed: &[FailedEntry]) {
+    for f in failed {
+        eprintln!(
+            "  ✕ {} ({}) : {}",
+            f.path,
+            human(f.size),
+            reason_label(f.reason)
+        );
+    }
+}
+
 /// Affiche les événements d'une session. `commands` permet de répondre à un
 /// blocage du code côté émetteur.
 fn printer(commands: Option<mpsc::UnboundedSender<SenderCommand>>) -> Emit {
@@ -189,13 +212,24 @@ fn printer(commands: Option<mpsc::UnboundedSender<SenderCommand>>) -> Emit {
             bytes,
             receipt,
             path,
+            failed,
         } => {
             eprintln!();
-            eprintln!(
-                "Livré et vérifié : {files} fichier(s), {} ({}). Accusé de réception authentique.",
-                human(bytes),
-                path_label(&path)
-            );
+            if failed.is_empty() {
+                eprintln!(
+                    "Livré et vérifié : {files} fichier(s), {} ({}). Accusé de réception authentique.",
+                    human(bytes),
+                    path_label(&path)
+                );
+            } else {
+                eprintln!(
+                    "Livraison incomplète : {files} fichier(s) livré(s) et vérifié(s), {} ({}), {} en échec. Accusé de réception authentique.",
+                    human(bytes),
+                    path_label(&path),
+                    failed.len()
+                );
+                print_failed(&failed);
+            }
             eprintln!("Empreinte de l'accusé : {receipt}");
         }
         Event::Expired => eprintln!("Le lien a expiré."),
@@ -230,26 +264,45 @@ fn printer(commands: Option<mpsc::UnboundedSender<SenderCommand>>) -> Emit {
             eprintln!("{files} fichier(s) choisi(s), {}", human(bytes))
         }
         Event::FileVerified { .. } => {}
+        Event::FileFailed { path, reason, .. } => {
+            eprintln!();
+            eprintln!("Échec : {path} ({}), les autres fichiers continuent.", reason_label(reason));
+        }
         Event::Received {
             files,
             bytes,
             seconds,
             mhl,
             path,
+            failed,
             ..
         } => {
             eprintln!();
-            eprintln!(
-                "Reçu et vérifié : {files} fichier(s), {} en {seconds:.0} s ({}).",
-                human(bytes),
-                path_label(&path)
-            );
-            eprintln!("MHL : {mhl}");
+            if failed.is_empty() {
+                eprintln!(
+                    "Reçu et vérifié : {files} fichier(s), {} en {seconds:.0} s ({}).",
+                    human(bytes),
+                    path_label(&path)
+                );
+            } else {
+                eprintln!(
+                    "Réception incomplète : {files} fichier(s) reçu(s) et vérifié(s), {} en {seconds:.0} s ({}), {} en échec.",
+                    human(bytes),
+                    path_label(&path),
+                    failed.len()
+                );
+                print_failed(&failed);
+            }
+            if mhl.is_empty() {
+                eprintln!("Aucun fichier vérifié : pas de MHL.");
+            } else {
+                eprintln!("MHL : {mhl}");
+            }
         }
         Event::Finalizing { step } => {
             eprintln!();
             match step.as_str() {
-                "mhl" => eprintln!("Tous les fichiers sont vérifiés. Écriture du MHL…"),
+                "mhl" => eprintln!("Réception terminée. Écriture du MHL…"),
                 _ => eprintln!("Envoi de l'accusé de réception à l'expéditeur…"),
             }
         }

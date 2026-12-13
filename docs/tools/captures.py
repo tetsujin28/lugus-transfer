@@ -15,7 +15,7 @@ OUT = ROOT / "docs" / "tools" / "out"
 URL = (ROOT / "ui" / "index.html").as_uri()
 CHROME = os.environ.get("CHROME")  # chemin de Chrome, sinon Chromium de Playwright
 SCALE = 1.5
-LINK = "lugus://r/ng6bfcmwftaipe1e6x8tpdnhp5ijxqcixciyurigwfs3hg9ng58o?v=1"
+LINK = "lugus://r/ng6bfcmwftaipe1e6x8tpdnhp5ijxqcixciyurigwfs3hg9ng58o?v=2"
 CODE = "4821-lanterne-7"
 
 SEL = {

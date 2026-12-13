@@ -66,6 +66,7 @@ const ENGINE_ERRORS = [
   [/existe déjà à destination mais diffère de la source/, "err_exists", (m) => ({ path: "" })],
   [/vérification de ([^:]+?): .*hash du fichier différent de la source/, "err_hash", (m) => ({ path: m[1] })],
   [/hash du fichier différent de la source|bloc altéré/, "err_hash", () => ({ path: "" })],
+  [/version de lien non prise en charge/, "err_version"],
   [/code invalide \(vérifié en local/, "err_code_invalid"],
   [/lien invalide/, "err_link_invalid"],
   [/l'émetteur n'a pas prouvé qu'il connaît le code/, "err_sender_proof"],
@@ -126,7 +127,7 @@ function demoBackend() {
   const stopAll = () => { timers.forEach(clearTimeout); timers.forEach(clearInterval); timers = []; };
   const words = ["lanterne", "riviere", "falaise", "cheval", "sentier"];
   const code = () => window.LUGUS_DEMO_CODE || `${String(Math.floor(Math.random() * 10000)).padStart(4, "0")}-${words[Math.floor(Math.random() * words.length)]}-${Math.floor(Math.random() * 10)}`;
-  const link = "lugus://r/ng6bfcmwftaipe1e6x8tpdnhp5ijxqcixciyurigwfs3hg9ng58o?v=1";
+  const link = "lugus://r/ng6bfcmwftaipe1e6x8tpdnhp5ijxqcixciyurigwfs3hg9ng58o?v=2";
   // Transfert simulé, puis vérification qui continue après 100 %.
   // Débit simulé : rapide par défaut, réaliste si window.LUGUS_DEMO_RATE (octets/s)
   // est fixé (captures du mode d'emploi).
@@ -208,7 +209,15 @@ function demoBackend() {
       later(4700, () => handler({ type: "wrong_code", remaining: 2 }));
       later(6500, () => handler({ type: "incoming", path: "direct" }));
       later(7000, () => handler({ type: "authenticated", path: "direct" }));
-      later(7400, () => { handler({ type: "selected", files, bytes }); run(bytes, null, () => handler({ type: "delivered", files, bytes, receipt: "3f9a1c0e7b52d4a8", path: "direct" })); });
+      later(7400, () => { handler({ type: "selected", files, bytes }); run(bytes, null, () => {
+        // window.LUGUS_DEMO_FAIL : deux fichiers en échec chez le destinataire.
+        const failed = window.LUGUS_DEMO_FAIL
+          ? chosen.filter((e) => e.kind === "Original").slice(1, 3)
+            .map((e, k) => ({ path: e.path, size: e.size, reason: k ? "verify_failed" : "exists_different" }))
+          : [];
+        const lost = failed.reduce((a, f) => a + f.size, 0);
+        handler({ type: "delivered", files: files - failed.length, bytes: bytes - lost, receipt: "3f9a1c0e7b52d4a8", path: "direct", failed });
+      }); });
     },
     receive: async (o) => {
       const d = o.start_at ? 3000 : 0;
@@ -223,11 +232,19 @@ function demoBackend() {
         const chosen = picked.map((i) => demoEntries[i]).sort((a, b) => rank[a.kind] - rank[b.kind]);
         const bytes = chosen.reduce((a, e) => a + e.size, 0);
         const started = Date.now();
+        // window.LUGUS_DEMO_FAIL : simule deux fichiers en échec (captures).
+        const failed = window.LUGUS_DEMO_FAIL
+          ? chosen.filter((e) => e.kind === "Original").slice(1, 3)
+            .map((e, k) => ({ path: e.path, size: e.size, reason: k ? "verify_failed" : "exists_different" }))
+          : [];
+        const ok = chosen.filter((e) => !failed.some((f) => f.path === e.path));
+        const okBytes = ok.reduce((a, e) => a + e.size, 0);
         if (!o.start_at) handler({ type: "chosen", files: chosen.length, bytes });
-        run(bytes, chosen, () => {
+        failed.forEach((f, k) => later(2500 + k * 1500, () => handler({ type: "file_failed", ...f, detail: "" })));
+        run(bytes, ok, () => {
           handler({ type: "finalizing", step: "mhl" });
           later(900, () => handler({ type: "finalizing", step: "receipt" }));
-          later(1600, () => handler({ type: "received", files: chosen.length, bytes, seconds: (Date.now() - started) / 1000, mhl: `/Volumes/MONTAGE/Rushes/${day()}/${day()}_lugus_2026-11-15_143212.mhl`, folder: `/Volumes/MONTAGE/Rushes/${day()}`, path: "direct" }));
+          later(1600, () => handler({ type: "received", files: ok.length, bytes: okBytes, seconds: (Date.now() - started) / 1000, mhl: `/Volumes/MONTAGE/Rushes/${day()}/${day()}_lugus_2026-11-15_143212.mhl`, folder: `/Volumes/MONTAGE/Rushes/${day()}`, path: "direct", failed }));
         });
       };
       later(d + 2500, () => {
@@ -310,8 +327,8 @@ function renderSteps() {
     let cls = "", mark = String(i + 1);
     if (i < S.stepIdx) { cls = "done"; mark = "✓"; }
     else if (i === S.stepIdx) {
-      cls = S.final === "ok" ? "ok" : S.final === "bad" ? "bad" : "active";
-      mark = S.final === "ok" ? "✓" : S.final === "bad" ? "✕" : mark;
+      cls = S.final === "ok" ? "ok" : S.final === "bad" ? "bad" : S.final === "partial" ? "warn" : "active";
+      mark = S.final === "ok" ? "✓" : S.final === "bad" ? "✕" : S.final === "partial" ? "!" : mark;
     }
     return `<div class="step ${cls}"><i>${mark}</i>${esc(t("step_" + k))}</div>`;
   }).join("");
@@ -695,7 +712,7 @@ function resetRight() {
   $("prog").classList.remove("done");
   $("share").classList.remove("locked");
   S.total = 0; S.samples = []; S.result = null; S.phase = null; S.pub = null;
-  S.steps = []; S.stepIdx = -1; S.final = null;
+  S.steps = []; S.stepIdx = -1; S.final = null; S.failed = 0;
   renderIdle(); renderSteps(); renderPub();
   $("vLabel").textContent = t(S.mode === "send" ? "verified_remote" : "verified_local");
   setChip("", "ready");
@@ -776,6 +793,46 @@ function addFile(e) {
   const el = document.createElement("div");
   el.innerHTML = `<span class="tick">✓</span><span class="p" title="${esc(e.path)}">${esc(e.path)}</span><span class="s">${fmtBytes(e.size)}</span>`;
   $("files").prepend(el);
+}
+
+// Fichier en échec : ligne rouge dans la liste, les autres continuent.
+function addFailed(e) {
+  const el = document.createElement("div");
+  el.className = "failed";
+  el.innerHTML = `<span class="cross">✕</span><span class="p" title="${esc(e.path)} : ${esc(t("fail_" + e.reason))}">${esc(e.path)}</span><span class="s">${fmtBytes(e.size)}</span>`;
+  $("files").prepend(el);
+}
+
+// Bilan d'une livraison incomplète : les fichiers en échec et leur raison,
+// les 8 premiers dans le bandeau, tous dans le journal.
+const FAILED_SHOWN = 8;
+function failedList(failed) {
+  const items = failed.slice(0, FAILED_SHOWN)
+    .map((f) => `<li><span class="cross">✕</span> <b>${esc(f.path)}</b> (${fmtBytes(f.size)}) : ${esc(t("fail_" + f.reason))}</li>`).join("");
+  const more = failed.length > FAILED_SHOWN ? `<li class="more">${esc(t("fail_more", { n: failed.length - FAILED_SHOWN }))}</li>` : "";
+  return `<ul class="failed">${items}${more}</ul>`;
+}
+
+function logFailed(failed) {
+  for (const f of failed) log(`✕ ${f.path} : ${t("fail_" + f.reason)}`, "err");
+}
+
+// Fin avec des fichiers en échec : bandeau orange, barre de vérification à sa
+// vraie valeur (les fichiers en échec ne sont pas vérifiés).
+function finishPartial(title, sub, failed, hint, actions) {
+  S.running = false;
+  if (S.pick?.side === "recv") closePicker();
+  step("done");
+  S.final = "partial";
+  renderSteps();
+  const b = $("banner");
+  b.className = "banner warn";
+  b.innerHTML = `${esc(title)}<small>${esc(sub)}</small>${failedList(failed)}<small>${esc(hint)}</small>${actions ? `<div class="row">${actions}</div>` : ""}`;
+  $("prog").classList.add("done");
+  $("bar").style.width = "100%";
+  $("share").classList.add("hidden");
+  setChip("warn", "chip_partial");
+  renderGo();
 }
 
 function banner(ok, title, sub, actions) {
@@ -869,8 +926,16 @@ function onEvent(e) {
       setChip("wait", "chip_waiting");
       break;
     case "delivered":
-      phase("ph_delivered", null, null, "ok");
-      finish(true, t("banner_delivered"), t("banner_delivered_sub", { n: e.files, size: fmtBytes(e.bytes), path: pathLabel(e.path) }));
+      if (e.failed?.length) {
+        phase("ph_delivered_partial", null, null, "warn");
+        finishPartial(t("banner_delivered_partial"),
+          t("banner_delivered_partial_sub", { n: e.files, size: fmtBytes(e.bytes), path: pathLabel(e.path), f: e.failed.length }),
+          e.failed, t("fail_hint_send"));
+        logFailed(e.failed);
+      } else {
+        phase("ph_delivered", null, null, "ok");
+        finish(true, t("banner_delivered"), t("banner_delivered_sub", { n: e.files, size: fmtBytes(e.bytes), path: pathLabel(e.path) }));
+      }
       log(t("ev_receipt", { hash: e.receipt.slice(0, 16) }), "dim");
       break;
     case "expired":
@@ -918,19 +983,37 @@ function onEvent(e) {
       startProgress(e.bytes);
       break;
     case "file_verified": addFile(e); break;
+    case "file_failed":
+      S.failed++;
+      addFailed(e);
+      log(t("ev_file_failed", { path: e.path, reason: t("fail_" + e.reason) }), "warn");
+      if (e.detail) log(e.detail, "dim");
+      break;
     case "finalizing":
-      if (e.step === "mhl") { step("mhl"); phase("ph_mhl"); log(t("ev_all_verified")); }
+      if (e.step === "mhl") {
+        step("mhl"); phase("ph_mhl");
+        if (S.failed) log(t("ev_all_done_partial", { f: S.failed }), "warn"); else log(t("ev_all_verified"));
+      }
       else phase("ph_receipt");
       break;
-    case "received":
+    case "received": {
       S.result = { folder: e.folder, mhl: e.mhl };
-      phase("ph_received", null, null, "ok");
-      finish(true, t("banner_received"), t("banner_received_sub", { n: e.files, size: fmtBytes(e.bytes), d: fmtTime(e.seconds), path: pathLabel(e.path) }),
-        `<button class="btn2" id="openFolder">${esc(t("open_folder"))}</button><button class="btn2" id="showMhl">${esc(t("show_mhl"))}</button>`);
+      const buttons = `<button class="btn2" id="openFolder">${esc(t("open_folder"))}</button>`
+        + (e.mhl ? `<button class="btn2" id="showMhl">${esc(t("show_mhl"))}</button>` : "");
+      if (e.failed?.length) {
+        phase("ph_received_partial", null, null, "warn");
+        finishPartial(t("banner_received_partial"),
+          t("banner_received_partial_sub", { n: e.files, size: fmtBytes(e.bytes), d: fmtTime(e.seconds), path: pathLabel(e.path), f: e.failed.length }),
+          e.failed, t(e.mhl ? "fail_hint_recv" : "fail_hint_recv_none"), buttons);
+        logFailed(e.failed);
+      } else {
+        phase("ph_received", null, null, "ok");
+        finish(true, t("banner_received"), t("banner_received_sub", { n: e.files, size: fmtBytes(e.bytes), d: fmtTime(e.seconds), path: pathLabel(e.path) }), buttons);
+      }
       $("openFolder").onclick = () => api.open(S.result.folder);
-      $("showMhl").onclick = () => api.reveal(S.result.mhl);
-      log(t("ev_mhl", { path: e.mhl }), "dim");
+      if (e.mhl) { $("showMhl").onclick = () => api.reveal(S.result.mhl); log(t("ev_mhl", { path: e.mhl }), "dim"); }
       break;
+    }
 
     // --- Commun
     case "progress": progress(e); break;

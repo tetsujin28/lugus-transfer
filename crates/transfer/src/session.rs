@@ -23,7 +23,9 @@ use lugus_auth::{Handshake, Side, EXPORTER_LABEL};
 use lugus_core::code::AccessCode;
 use lugus_core::limiter::{AttemptLimiter, Verdict};
 use lugus_core::link::LugusLink;
-use lugus_core::protocol::{FileKind, Manifest, Message, ProtocolError, Selection};
+use lugus_core::protocol::{
+    FailReason, FailedFile, FileKind, Manifest, Message, ProtocolError, Selection,
+};
 use lugus_core::{wire, DEFAULT_LINK_TTL_SECS, PROTOCOL_VERSION};
 use lugus_noctiluca::{
     channel_binding, current_path, net_err, recv_msg, remote_key, send_msg, Beacon, Connection,
@@ -34,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::mpsc;
 
 use crate::power::{self, Awake, EndAction};
-use crate::{PeerProgress, Received, Source, SourceSpec, DEFAULT_PARALLEL_FILES};
+use crate::{Failed, PeerProgress, Received, Source, SourceSpec, DEFAULT_PARALLEL_FILES};
 
 /// Délai maximal pour trouver l'émetteur dans la DHT et s'y connecter.
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(90);
@@ -105,12 +107,15 @@ pub enum Event {
     Interrupted {
         message: String,
     },
-    /// Fichiers livrés et accusé de réception authentique reçu.
+    /// Accusé de réception authentique reçu. `files` et `bytes` : ce qui a
+    /// été reçu et vérifié ; `failed` : les fichiers choisis qui n'ont pas pu
+    /// être livrés (vide si tout est passé).
     Delivered {
         files: u32,
         bytes: u64,
         receipt: String,
         path: String,
+        failed: Vec<FailedEntry>,
     },
     /// Lien expiré sans livraison.
     Expired,
@@ -154,6 +159,17 @@ pub enum Event {
         size: u64,
         uncached: bool,
     },
+    /// Un fichier n'a pas pu être livré ; les autres continuent. `detail` est
+    /// le message d'origine du moteur, pour le journal.
+    FileFailed {
+        path: String,
+        size: u64,
+        reason: FailReason,
+        detail: String,
+    },
+    /// Réception terminée. `files` et `bytes` : ce qui a été reçu et vérifié ;
+    /// `failed` : les fichiers en échec (vide si tout est passé). `mhl` est
+    /// vide si aucun fichier n'a été vérifié (pas de MHL écrit).
     Received {
         files: usize,
         bytes: u64,
@@ -161,6 +177,7 @@ pub enum Event {
         mhl: String,
         folder: String,
         path: String,
+        failed: Vec<FailedEntry>,
     },
 
     /// Toutes les données sont reçues et vérifiées ; étape finale en cours :
@@ -185,6 +202,26 @@ pub enum Event {
     Error {
         message: String,
     },
+}
+
+/// Un fichier qui n'a pas pu être livré, pour le bilan de fin.
+#[derive(Debug, Clone, Serialize)]
+pub struct FailedEntry {
+    pub path: String,
+    pub size: u64,
+    pub reason: FailReason,
+}
+
+impl FailedEntry {
+    /// Entrée du bilan pour le fichier `file` du manifeste (`None` si l'indice
+    /// est hors du manifeste).
+    fn of(manifest: &Manifest, file: u32, reason: FailReason) -> Option<Self> {
+        manifest.files.get(file as usize).map(|f| FailedEntry {
+            path: f.path.clone(),
+            size: f.size,
+            reason,
+        })
+    }
 }
 
 /// Un fichier proposé par l'émetteur, pour l'écran de choix.
@@ -549,19 +586,33 @@ async fn deliver(
     .await;
     drop(ticker);
     let receipt = result?;
-    // L'accusé prouve que tout a été vérifié chez le destinataire.
+    if receipt
+        .failed
+        .iter()
+        .any(|f| !selection.files.contains(&f.file))
+    {
+        bail!("accusé de réception incohérent : échec sur un fichier non choisi");
+    }
+    // L'accusé prouve ce qui a été vérifié chez le destinataire : tout, sauf
+    // les fichiers en échec.
     emit(Event::Progress {
         done: total,
-        verified: total,
+        verified: receipt.total_bytes.min(total),
         total,
         path: current_path(conn).code().to_string(),
     });
 
+    let failed = receipt
+        .failed
+        .iter()
+        .filter_map(|f| FailedEntry::of(manifest, f.file, f.reason))
+        .collect();
     emit(Event::Delivered {
         files: receipt.file_count,
         bytes: receipt.total_bytes,
         receipt: lugus_store::hex(&receipt.final_hash),
         path: current_path(conn).code().to_string(),
+        failed,
     });
     send.finish().map_err(net_err)?;
     Ok(())
@@ -791,6 +842,23 @@ pub async fn run_receiver(
             });
         })
     };
+    let on_failed: crate::OnFileFailed = {
+        let emit = emit.clone();
+        let manifest = Arc::new(manifest.clone());
+        Arc::new(move |failed: &Failed| {
+            let size = manifest
+                .files
+                .get(failed.index as usize)
+                .map(|f| f.size)
+                .unwrap_or(0);
+            emit(Event::FileFailed {
+                path: failed.path.clone(),
+                size,
+                reason: failed.reason,
+                detail: failed.detail.clone(),
+            });
+        })
+    };
     let result = crate::fetch(
         &conn,
         Arc::new(manifest.clone()),
@@ -801,15 +869,22 @@ pub async fn run_receiver(
         received.clone(),
         verified.clone(),
         on_done,
+        on_failed,
     )
     .await;
     drop(ticker);
     status_stop.store(true, Ordering::Relaxed);
     status_task.join().await;
-    let results = result?;
+    let delivery = result?;
+    let results = &delivery.received;
     emit_progress(&emit, &read, total, &conn);
+    let verified_bytes: u64 = results
+        .iter()
+        .map(|done| manifest.files[done.index as usize].size)
+        .sum();
 
-    // MHL 1.1 (xxHash64) dans le dossier reçu.
+    // MHL 1.1 (xxHash64) dans le dossier reçu, pour les seuls fichiers
+    // vérifiés. Aucun MHL si rien n'a pu être vérifié.
     emit(Event::Finalizing {
         step: "mhl".to_string(),
     });
@@ -826,16 +901,21 @@ pub async fn run_receiver(
             }
         })
         .collect();
-    let mhl_name = lugus_store::mhl_file_name(&manifest.name, &finished);
-    let mhl_path = write_mhl(
-        &layout.base,
-        &mhl_name,
-        &entries,
-        mhl_started,
-        finished,
-        TOOL_NAME,
-    )
-    .context("écriture du MHL")?;
+    let mhl_path = if entries.is_empty() {
+        None
+    } else {
+        let mhl_name = lugus_store::mhl_file_name(&manifest.name, &finished);
+        let path = write_mhl(
+            &layout.base,
+            &mhl_name,
+            &entries,
+            mhl_started,
+            finished,
+            TOOL_NAME,
+        )
+        .context("écriture du MHL")?;
+        Some(path)
+    };
 
     // Accusé de réception : empreinte BLAKE3 de la liste des hash.
     let blake_list: Vec<(String, lugus_core::protocol::Hash)> = results
@@ -843,7 +923,21 @@ pub async fn run_receiver(
         .map(|done| (done.path.clone(), done.verified.blake3))
         .collect();
     let (_, list_digest) = lugus_store::hash_list(&blake_list);
-    let receipt = crate::make_receipt(results.len() as u32, total, list_digest, session.key());
+    let failed: Vec<FailedFile> = delivery
+        .failed
+        .iter()
+        .map(|f| FailedFile {
+            file: f.index,
+            reason: f.reason,
+        })
+        .collect();
+    let receipt = crate::make_receipt(
+        results.len() as u32,
+        verified_bytes,
+        list_digest,
+        failed,
+        session.key(),
+    );
     emit(Event::Finalizing {
         step: "receipt".to_string(),
     });
@@ -855,11 +949,18 @@ pub async fn run_receiver(
 
     emit(Event::Received {
         files: results.len(),
-        bytes: total,
+        bytes: verified_bytes,
         seconds: transfer_started.elapsed().as_secs_f64(),
-        mhl: mhl_path.display().to_string(),
+        mhl: mhl_path
+            .map(|p| p.display().to_string())
+            .unwrap_or_default(),
         folder: layout.base.display().to_string(),
         path: current_path(&conn).code().to_string(),
+        failed: delivery
+            .failed
+            .iter()
+            .filter_map(|f| FailedEntry::of(&manifest, f.index, f.reason))
+            .collect(),
     });
 
     // Attend que l'émetteur ait lu l'accusé et fermé son côté.

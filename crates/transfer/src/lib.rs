@@ -6,6 +6,10 @@
 //!   parallèle. S'arrête à la réception de l'accusé.
 //! - **Récepteur** (`fetch`) : plusieurs fichiers à la fois, écriture vérifiée
 //!   et reprise par `lugus_store::incoming`, relecture finale du disque.
+//!   Un fichier en échec (changé chez l'émetteur, déjà présent et différent,
+//!   relecture qui ne correspond pas) n'arrête pas les autres : il est noté et
+//!   la livraison continue. Une coupure réseau ou une erreur d'écriture sur le
+//!   disque arrête au contraire toute la session, qui pourra reprendre.
 //!
 //! L'intégrité en route est déjà garantie par QUIC (chiffrement authentifié).
 //! Les hash servent à vérifier ce qui est réellement écrit sur le disque et à
@@ -24,7 +28,8 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::{anyhow, bail, Context, Result};
 use lugus_core::protocol::{
-    FileKind, Hash, Manifest, Message, ProtocolError, Receipt, Selection, BLOCK_SIZE,
+    FailReason, FailedFile, FileKind, Hash, Manifest, Message, ProtocolError, Receipt, Selection,
+    BLOCK_SIZE,
 };
 use lugus_noctiluca::{
     net_err, recv_msg, send_msg, Connection, RecvStream, SendStream, HANDSHAKE_MAX_LEN,
@@ -246,8 +251,34 @@ pub struct Received {
     pub verified: Verified,
 }
 
+/// Fichier choisi qui n'a pas pu être livré. `detail` est le message
+/// d'origine du moteur, pour le journal.
+#[derive(Debug, Clone)]
+pub struct Failed {
+    pub index: u32,
+    pub path: String,
+    pub reason: FailReason,
+    pub detail: String,
+}
+
+/// Bilan d'une réception : fichiers vérifiés et fichiers en échec.
+#[derive(Debug, Default)]
+pub struct Delivery {
+    pub received: Vec<Received>,
+    pub failed: Vec<Failed>,
+}
+
+/// Issue de la réception d'un fichier.
+enum Outcome {
+    Done(Received),
+    Failed(Failed),
+}
+
 /// Appelé à chaque fichier vérifié.
 pub type OnFileDone = Arc<dyn Fn(&Received) + Send + Sync>;
+
+/// Appelé à chaque fichier en échec.
+pub type OnFileFailed = Arc<dyn Fn(&Failed) + Send + Sync>;
 
 /// Ordre de demande des fichiers : la sélection, avec les proxys puis les
 /// fichiers annexes avant les originaux si demandé.
@@ -286,6 +317,10 @@ pub fn already_received(manifest: &Manifest, order: &[u32], base: &Path) -> Vec<
 /// contenir la somme de `already` (voir `already_received`) : chaque fichier
 /// corrige ensuite l'écart avec ce qu'il trouve réellement sur le disque, pour
 /// que le compteur ne recule jamais à la reprise.
+///
+/// Un fichier en échec est compté comme traité dans `received` (la barre de
+/// transfert va au bout) mais jamais dans `verified`. Les autres fichiers
+/// continuent. Seule une erreur de réseau ou de disque arrête tout.
 #[allow(clippy::too_many_arguments)]
 pub async fn fetch(
     conn: &Connection,
@@ -297,10 +332,11 @@ pub async fn fetch(
     received: Arc<AtomicU64>,
     verified: Arc<AtomicU64>,
     on_done: OnFileDone,
-) -> Result<Vec<Received>> {
+    on_failed: OnFileFailed,
+) -> Result<Delivery> {
     let already: Arc<HashMap<u32, u64>> = Arc::new(already.into_iter().collect());
     let queue = Arc::new(Mutex::new(VecDeque::from(order)));
-    let results = Arc::new(Mutex::new(Vec::new()));
+    let results = Arc::new(Mutex::new(Delivery::default()));
     let mut workers = JoinSet::new();
 
     for _ in 0..parallel.max(1) {
@@ -312,27 +348,48 @@ pub async fn fetch(
         let received = received.clone();
         let verified = verified.clone();
         let on_done = on_done.clone();
+        let on_failed = on_failed.clone();
         let already = already.clone();
         workers.spawn(async move {
             while let Some(index) = next_job(&queue) {
                 let counted = already.get(&index).copied().unwrap_or(0);
-                let done = fetch_file(
+                let outcome = fetch_file(
                     &conn, &manifest, index, &base, counted, &received, &verified,
                 )
                 .await?;
-                on_done(&done);
-                results.lock().expect("verrou empoisonné").push(done);
+                match outcome {
+                    Outcome::Done(done) => {
+                        on_done(&done);
+                        results
+                            .lock()
+                            .expect("verrou empoisonné")
+                            .received
+                            .push(done);
+                    }
+                    Outcome::Failed(failed) => {
+                        on_failed(&failed);
+                        results
+                            .lock()
+                            .expect("verrou empoisonné")
+                            .failed
+                            .push(failed);
+                    }
+                }
             }
             Ok::<(), anyhow::Error>(())
         });
     }
 
     while let Some(result) = workers.join_next().await {
-        // En cas d'erreur, le retour anticipé arrête les autres fichiers.
+        // Erreur de réseau ou de disque : le retour anticipé arrête les autres
+        // fichiers, la session pourra reprendre.
         result.map_err(|e| anyhow!("tâche de réception interrompue : {e}"))??;
     }
 
-    let results = std::mem::take(&mut *results.lock().expect("verrou empoisonné"));
+    let mut results = std::mem::take(&mut *results.lock().expect("verrou empoisonné"));
+    // Bilan dans l'ordre du manifeste, quel que soit l'ordre d'arrivée.
+    results.received.sort_by_key(|r| r.index);
+    results.failed.sort_by_key(|f| f.index);
     Ok(results)
 }
 
@@ -346,6 +403,35 @@ fn settle(received: &AtomicU64, actual: u64, counted: u64) {
     received.fetch_add(actual, Ordering::Relaxed);
     let current = received.load(Ordering::Relaxed);
     received.fetch_sub(counted.min(current), Ordering::Relaxed);
+}
+
+/// Raison d'un refus de l'émetteur qui ne concerne que ce fichier, ou `None`
+/// si le refus doit arrêter la session.
+fn refusal_reason(error: &ProtocolError) -> Option<FailReason> {
+    match error {
+        ProtocolError::SourceChanged => Some(FailReason::SourceChanged),
+        ProtocolError::FileUnavailable => Some(FailReason::SourceUnreadable),
+        _ => None,
+    }
+}
+
+/// Un fichier en échec compte comme traité : ce qu'il a déjà ajouté à
+/// `received` (`counted`) est complété jusqu'à sa taille.
+fn fail(
+    received: &AtomicU64,
+    counted: u64,
+    index: u32,
+    entry: &lugus_core::protocol::FileEntry,
+    reason: FailReason,
+    detail: String,
+) -> Outcome {
+    settle(received, entry.size, counted);
+    Outcome::Failed(Failed {
+        index,
+        path: entry.path.clone(),
+        reason,
+        detail,
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -407,7 +493,7 @@ async fn fetch_file(
     counted: u64,
     received: &AtomicU64,
     verified: &Arc<AtomicU64>,
-) -> Result<Received> {
+) -> Result<Outcome> {
     let entry = manifest
         .files
         .get(index as usize)
@@ -420,7 +506,23 @@ async fn fetch_file(
         let entry = entry.clone();
         spawn_blocking(move || (Incoming::open(&base, &entry), busy)).await?
     };
-    let opened = opened?;
+    let opened = match opened {
+        Ok(opened) => opened,
+        // Un fichier du même nom avec une autre taille : on ne l'écrase pas.
+        Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => {
+            drop(busy);
+            let reason = FailReason::ExistsDifferent;
+            return Ok(fail(
+                received,
+                counted,
+                index,
+                &entry,
+                reason,
+                err.to_string(),
+            ));
+        }
+        Err(err) => return Err(err.into()),
+    };
 
     let (mut send, mut recv) = conn.open_bi().await.map_err(net_err)?;
 
@@ -434,7 +536,13 @@ async fn fetch_file(
             };
             send_msg(&mut send, &request).await?;
             send.finish().map_err(net_err)?;
-            let source_hash = expect_done(&mut recv, &entry.path).await?;
+            // Ici, `received` compte déjà tout le fichier.
+            let source_hash = match expect_done(&mut recv, &entry.path).await? {
+                Done::Hash(hash) => hash,
+                Done::Refused(reason, detail) => {
+                    return Ok(fail(received, entry.size, index, &entry, reason, detail));
+                }
+            };
             let reread = verified.clone();
             let local = spawn_blocking(move || {
                 let _busy = busy;
@@ -442,21 +550,28 @@ async fn fetch_file(
             })
             .await??;
             if source_hash != Some(local.blake3) {
-                bail!(
+                // Le fichier relu n'est pas celui de la source : il ne compte
+                // pas comme vérifié.
+                unverify(verified, entry.size);
+                let detail = format!(
                     "{} existe déjà à destination mais diffère de la source",
                     entry.path
                 );
+                let reason = FailReason::ExistsDifferent;
+                return Ok(fail(received, entry.size, index, &entry, reason, detail));
             }
-            Ok(Received {
+            Ok(Outcome::Done(Received {
                 index,
                 path: entry.path,
                 verified: local,
-            })
+            }))
         }
         Opened::Partial(mut incoming) => {
             let mut busy = busy;
             let offset = incoming.offset();
             settle(received, offset, counted);
+            // Ce que ce fichier a ajouté à `received` jusqu'ici.
+            let mut counted = offset;
             send_msg(
                 &mut send,
                 &Message::Request {
@@ -484,6 +599,7 @@ async fn fetch_file(
                         busy = held;
                         result.with_context(|| format!("écriture de {}", entry.path))?;
                         received.fetch_add(u64::from(len), Ordering::Relaxed);
+                        counted += u64::from(len);
                     }
                     Message::FileDone { full_hash } => {
                         let reread = verified.clone();
@@ -491,16 +607,34 @@ async fn fetch_file(
                             let _busy = busy;
                             incoming.finish(full_hash, Some(&reread))
                         })
-                        .await?
-                        .with_context(|| format!("vérification de {}", entry.path))?;
-                        return Ok(Received {
-                            index,
-                            path: entry.path,
-                            verified: result,
-                        });
+                        .await?;
+                        return match result {
+                            Ok(result) => Ok(Outcome::Done(Received {
+                                index,
+                                path: entry.path,
+                                verified: result,
+                            })),
+                            // La relecture ne correspond pas à la source : le
+                            // journal est effacé, une nouvelle livraison
+                            // reprendra ce fichier depuis le début.
+                            Err(err) if err.kind() == std::io::ErrorKind::InvalidData => {
+                                let detail = format!("vérification de {} : {err}", entry.path);
+                                let reason = FailReason::VerifyFailed;
+                                Ok(fail(received, counted, index, &entry, reason, detail))
+                            }
+                            // Disque débranché, illisible… : toute la session s'arrête.
+                            Err(err) => Err(anyhow::Error::new(err)
+                                .context(format!("vérification de {}", entry.path))),
+                        };
                     }
                     Message::Error(error) => {
-                        bail!("{} : refusé par l'émetteur ({error:?})", entry.path)
+                        let detail = format!("{} : refusé par l'émetteur ({error:?})", entry.path);
+                        match refusal_reason(&error) {
+                            Some(reason) => {
+                                return Ok(fail(received, counted, index, &entry, reason, detail))
+                            }
+                            None => bail!(detail),
+                        }
                     }
                     other => bail!("{} : message inattendu {other:?}", entry.path),
                 }
@@ -509,12 +643,31 @@ async fn fetch_file(
     }
 }
 
-async fn expect_done(recv: &mut RecvStream, path: &str) -> Result<Option<Hash>> {
+/// Réponse de l'émetteur à la demande du seul hash d'un fichier.
+enum Done {
+    Hash(Option<Hash>),
+    /// Refus qui ne concerne que ce fichier, avec le message d'origine.
+    Refused(FailReason, String),
+}
+
+async fn expect_done(recv: &mut RecvStream, path: &str) -> Result<Done> {
     match recv_msg(recv, HANDSHAKE_MAX_LEN).await? {
-        Message::FileDone { full_hash } => Ok(full_hash),
-        Message::Error(error) => bail!("{path} : refusé par l'émetteur ({error:?})"),
+        Message::FileDone { full_hash } => Ok(Done::Hash(full_hash)),
+        Message::Error(error) => {
+            let detail = format!("{path} : refusé par l'émetteur ({error:?})");
+            match refusal_reason(&error) {
+                Some(reason) => Ok(Done::Refused(reason, detail)),
+                None => bail!(detail),
+            }
+        }
         other => bail!("{path} : message inattendu {other:?}"),
     }
+}
+
+/// Retire de `verified` un fichier relu qui ne correspond pas à la source.
+fn unverify(verified: &AtomicU64, bytes: u64) {
+    let current = verified.load(Ordering::Relaxed);
+    verified.fetch_sub(bytes.min(current), Ordering::Relaxed);
 }
 
 // ---------------------------------------------------------------------------
@@ -522,24 +675,41 @@ async fn expect_done(recv: &mut RecvStream, path: &str) -> Result<Option<Hash>> 
 // ---------------------------------------------------------------------------
 
 /// Construit l'accusé : `final_hash` est le BLAKE3 de la liste des hash écrite
-/// par le récepteur, authentifié avec la clé de session.
+/// par le récepteur ; l'authentifiant couvre aussi la liste des fichiers en
+/// échec, pour que l'émetteur puisse s'y fier.
 pub fn make_receipt(
     file_count: u32,
     total_bytes: u64,
     final_hash: Hash,
+    failed: Vec<FailedFile>,
     session_key: &[u8; 32],
 ) -> Receipt {
+    let mac = receipt_mac(session_key, &final_hash, &failed);
     Receipt {
         file_count,
         total_bytes,
         final_hash,
-        mac: *blake3::keyed_hash(session_key, &final_hash).as_bytes(),
+        failed,
+        mac,
     }
 }
 
 /// Vérifie qu'un accusé vient bien du destinataire authentifié.
 pub fn verify_receipt(receipt: &Receipt, session_key: &[u8; 32]) -> bool {
-    blake3::keyed_hash(session_key, &receipt.final_hash) == blake3::Hash::from_bytes(receipt.mac)
+    let expected = receipt_mac(session_key, &receipt.final_hash, &receipt.failed);
+    blake3::Hash::from_bytes(expected) == blake3::Hash::from_bytes(receipt.mac)
+}
+
+/// BLAKE3 avec clé de `final_hash`, suivi, pour chaque fichier en échec, de
+/// son indice (4 octets gros-boutistes) et du code de la raison (1 octet).
+fn receipt_mac(session_key: &[u8; 32], final_hash: &Hash, failed: &[FailedFile]) -> Hash {
+    let mut mac = blake3::Hasher::new_keyed(session_key);
+    mac.update(final_hash);
+    for f in failed {
+        mac.update(&f.file.to_be_bytes());
+        mac.update(&[f.reason.code()]);
+    }
+    *mac.finalize().as_bytes()
 }
 
 #[cfg(test)]
@@ -651,12 +821,83 @@ mod tests {
     #[test]
     fn receipt_roundtrip() {
         let key = [5u8; 32];
-        let receipt = make_receipt(3, 1000, [7u8; 32], &key);
+        let receipt = make_receipt(3, 1000, [7u8; 32], Vec::new(), &key);
         assert!(verify_receipt(&receipt, &key));
         assert!(!verify_receipt(&receipt, &[6u8; 32]));
 
         let mut forged = receipt.clone();
         forged.final_hash = [8u8; 32];
         assert!(!verify_receipt(&forged, &key));
+    }
+
+    #[test]
+    fn failed_files_are_covered_by_the_receipt() {
+        let key = [5u8; 32];
+        let failed = vec![FailedFile {
+            file: 2,
+            reason: FailReason::VerifyFailed,
+        }];
+        let receipt = make_receipt(2, 900, [7u8; 32], failed, &key);
+        assert!(verify_receipt(&receipt, &key));
+
+        // Échec effacé, déplacé ou raison changée en route : refusé.
+        let mut hidden = receipt.clone();
+        hidden.failed.clear();
+        assert!(!verify_receipt(&hidden, &key));
+        let mut moved = receipt.clone();
+        moved.failed[0].file = 3;
+        assert!(!verify_receipt(&moved, &key));
+        let mut other = receipt.clone();
+        other.failed[0].reason = FailReason::SourceChanged;
+        assert!(!verify_receipt(&other, &key));
+    }
+
+    #[test]
+    fn only_file_level_refusals_let_the_others_continue() {
+        assert_eq!(
+            refusal_reason(&ProtocolError::SourceChanged),
+            Some(FailReason::SourceChanged)
+        );
+        assert_eq!(
+            refusal_reason(&ProtocolError::FileUnavailable),
+            Some(FailReason::SourceUnreadable)
+        );
+        assert_eq!(refusal_reason(&ProtocolError::BadMessage), None);
+        assert_eq!(refusal_reason(&ProtocolError::LinkExpired), None);
+    }
+
+    #[test]
+    fn failed_file_counts_as_handled_not_verified() {
+        let entry = FileEntry {
+            path: "A001/clip.mov".to_string(),
+            size: 100,
+            modified_unix: None,
+            kind: FileKind::Original,
+            root_hash: None,
+        };
+        // 40 octets déjà reçus pour ce fichier, 500 pour les autres.
+        let received = AtomicU64::new(540);
+        let outcome = fail(
+            &received,
+            40,
+            7,
+            &entry,
+            FailReason::SourceChanged,
+            "détail".to_string(),
+        );
+        assert_eq!(received.load(Ordering::Relaxed), 600);
+        match outcome {
+            Outcome::Failed(f) => {
+                assert_eq!((f.index, f.path.as_str()), (7, "A001/clip.mov"));
+                assert_eq!(f.reason, FailReason::SourceChanged);
+            }
+            Outcome::Done(_) => panic!("échec attendu"),
+        }
+
+        let verified = AtomicU64::new(150);
+        unverify(&verified, 100);
+        assert_eq!(verified.load(Ordering::Relaxed), 50);
+        unverify(&verified, 100);
+        assert_eq!(verified.load(Ordering::Relaxed), 0);
     }
 }
