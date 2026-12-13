@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">Lugus Transfer user guide</h1>
-<p align="center"><b>Version 0.3.0 (beta) · Windows and macOS</b></p>
+<p align="center"><b>Version 0.4.0 (beta) · Windows and macOS</b></p>
 <p align="center">
   <b>English</b> · <a href="GUIDE.fr.md">Français</a> · <a href="GUIDE.es.md">Español</a>
 </p>
@@ -76,7 +76,7 @@ On first launch, Lugus Transfer shows a disclaimer (1). Read it, then click **I 
 During a transfer, the right side shows:
 - a row of **numbered steps**, the current one highlighted;
 - a **status line** in plain words, saying what is happening and what to do;
-- the **progress**: percentage, a blue bar for the data transferred, a green bar for the data already verified on the recipient's disk, speed, time remaining, time elapsed and network path (*local network*, *direct* or *relay*);
+- the **progress**: percentage, a blue bar for the data transferred, a green bar for the data already verified on the recipient's disk, speed (the average speed once the transfer is over), time remaining (verification included) with the expected end time, time elapsed and network path (*local network*, *direct* or *relay*, in orange);
 - the **log** and, when receiving, the list of **verified files**.
 
 At the top, the badge next to the app name sums up the state: *Ready*, *Preparing*, *Publishing*, *Waiting*, *Sending*, *Searching*, *Choosing*, *Receiving*, *Noctiluca*, *Verified*, *Error*, *Stopped*.
@@ -89,7 +89,12 @@ At startup, Lugus Transfer asks GitHub once whether a newer version exists (beta
 
 <p align="center"><img src="guide/15_update_en.png" width="520" alt="A new version is available"></p>
 
-The gear opens the **Settings**. The **Check for new versions** box (1) is ticked by default; untick it so the app never contacts GitHub. No other data is sent during this check.
+The gear opens the **Settings**:
+
+1. **Notify me when a transfer ends**: a system notification appears when the reception or delivery is finished, or when an error occurs. On Windows, it appears with the installed app, not always with the portable version.
+2. **With a sound**: the system notification sound.
+3. **Speed limit of this computer**: none, or from 10 to 500 Mbit/s, to avoid saturating the network of a set or an office. It applies right away, even during a transfer, when sending as well as receiving; if both computers have a limit, the lower one counts. During a transfer, it is shown under the speed.
+4. **Check for new versions**: ticked by default; untick it so that the app never contacts GitHub. No other data is sent during this check.
 
 <p align="center"><img src="guide/16_settings_en.png" width="620" alt="The settings"></p>
 
@@ -152,7 +157,7 @@ Keep Lugus Transfer open. When the recipient types the code, the status line say
 
 1. **The percentage and the blue bar**: how much the recipient has received.
 2. **The green bar**: how much has already been read back and verified on the recipient's disk. Each file is verified as soon as it is complete, so the green bar follows the blue one.
-3. **Speed, time remaining, time elapsed and network path.**
+3. **Speed, time remaining, time elapsed and network path.** The time remaining includes the verification at the recipient's and gives the expected end time. At the end, the *Speed* box shows the average speed.
 4. **The log**: connection, code, files chosen by the recipient.
 5. **Stop**: ends the transfer and closes the link. Nothing already received is lost on the other side (see section 8).
 
@@ -177,6 +182,10 @@ When everything has been sent, the transfer is not over yet. The recipient reads
 2. The **✓ DELIVERED AND VERIFIED** banner gives the number of files and the size, read back and verified on the recipient's disk.
 
 The recipient has sent an authenticated delivery receipt: it can only come from the person who typed the right code. You can close Lugus Transfer. The link is then used: to send to someone else, create a new link.
+
+A system notification lets you know (see the Settings). The banner also offers **Copy summary** and **Save summary…**: a text with the content, the times, the volume, the average speed, the network path and the receipt fingerprint, for the production report.
+
+**Incomplete delivery.** If one or more files could not be delivered (changed on your side since the link was created, or different from a file with the same name at the recipient's), the others arrive all the same. The banner turns orange, **INCOMPLETE DELIVERY**, and lists the failed files with the reason. To send them, fix the cause, then create a new link.
 
 ## 5. Receiving footage, step by step
 
@@ -204,6 +213,7 @@ Once the code is accepted, the content offered by the sender is listed, everythi
 2. **Quick filters**: **All**, **None**, **Originals**, **Proxies**, **Sidecars**. Here, the originals have been unticked to get the proxies first.
 3. **The tree**, with a box for each file and each folder.
 4. **Receive the selection** starts the transfer.
+5. **The free space** at the destination, under the selection. If the selection does not fit, a red message says what is needed and what is left, and **Receive selection** is greyed out: untick some files, or stop and choose another destination. What is already at the destination is not counted.
 
 What you leave out now can be received later with the same link and the same code: files already received and verified are skipped.
 
@@ -238,10 +248,23 @@ When everything is received, Lugus Transfer finishes reading the last files back
 <p align="center"><img src="guide/13_received_en.png" width="860" alt="Received and verified"></p>
 
 1. The **✓ RECEIVED AND VERIFIED** banner: number of files, size, duration and network path.
-2. **Open folder** opens the received folder, **Show MHL** shows the MHL file.
+2. **Open folder** opens the received folder, **Show MHL** shows the MHL file. **Copy summary** and **Save summary…** give a text for the production report: content, times, volume, average speed, network path, folder and MHL. Nothing is written into the rushes folder unless you choose to.
 3. **The list of verified files.**
 
 The MHL is called `<name>_lugus_<date>.mhl`, for example `D04_lugus_2026-11-15_143212.mhl`. It never overwrites an MHL already in the folder, such as the one written by Bandua on set.
+
+A system notification also tells you that it is done (see the Settings).
+
+### Incomplete reception
+
+If some files could not be received, the others arrive all the same, verified:
+
+<p align="center"><img src="guide/17_received_partial_en.png" width="860" alt="Incomplete reception"></p>
+
+1. The orange **INCOMPLETE RECEPTION** banner gives the number of verified files and lists the failed files, with the reason: changed or unreadable at the sender's, another file with the same name already at the destination (Lugus Transfer never overwrites anything), or a read-back that does not match the source.
+2. The **log** reports each failed file, in red, as soon as it fails.
+
+The MHL only contains the verified files. To receive the others, fix the cause, then ask the sender for a new link and choose the same destination.
 
 ## 6. Noctiluca mode: receiving overnight
 
@@ -267,9 +290,10 @@ All of this happens in the background, with nothing for you to set.
 2. **The code never travels.** The two computers prove to each other that they know the code (SPAKE2) without ever sending it. Someone who intercepts the link learns nothing, and only has 3 attempts.
 3. **Every block is checked.** Files travel in 4 MB blocks. The sender computes the hash of each block when it reads it from its disk; the recipient checks it before writing the block.
 4. **Safe writing.** Each file is first written under a temporary name (`.lugus-part`), with a journal (`.lugus-journal`) noting every block written. A file only gets its real name **once verified**. A file with its final name is therefore a checked file.
-5. **Verification on the disk, not in memory.** At the end of each file, the recipient reads it back from the disk with the system cache bypassed, and compares each block, then the whole file, with the hash of the source (BLAKE3). If anything differs, the file is rejected and its progress erased, so it is received again from the start.
+5. **Verification on the disk, not in memory.** At the end of each file, the recipient reads it back from the disk with the system cache bypassed, and compares each block, then the whole file, with the hash of the source (BLAKE3). If anything differs, the file is rejected and its progress erased, so it is received again from the start. The other files go on: one failed file does not stop the delivery.
 6. **Original dates kept.** Received files get the modification date of the source.
 7. **Authenticated receipt.** At the end, the recipient sends the sender a receipt that only they can produce. That is what turns the sender's screen to *Delivered and verified*.
+8. **Space checked before starting.** Lugus Transfer compares the size of the selection with the free space at the destination, with a margin, and does not start if it does not fit.
 
 ## 8. Interruptions and errors
 
@@ -278,9 +302,9 @@ All of this happens in the background, with nothing for you to set.
 Network cut, window closed, computer gone to sleep, **Stop** clicked by mistake: the transfer can resume exactly where it stopped.
 
 - **On the sender's side**, nothing to do: Lugus Transfer stays waiting, the link remains valid (24 hours). If the sender closed Lugus Transfer or clicked **Stop**, they create a new link for the same files and send it.
-- **On the recipient's side**, start the reception again with the link and the code (the same ones, or the new ones), and **the same destination**. Each file resumes after its last block written and checked; files already complete are read back and checked again, then skipped.
+- **On the recipient's side**, start the reception again with the link and code (the same ones, or the new ones), and **the same destination**. Each file resumes after its last block written and checked. Files already complete and verified are not read again as long as Lugus Transfer has stayed open; after a restart, they are read once more before being skipped.
 
-Both screens show the same progress from the moment the computers reconnect. Right after a resume, the green bar may start lower than the blue one: files already present are read back once more before being counted as verified.
+Both screens show the same progress from the moment the computers reconnect. If the recipient clicked **Stop** or closed Lugus Transfer, the resume starts right away. After a network cut, sleep or a crash, the sender takes about ten seconds to notice that the old connection is lost; the resume then starts on its own.
 
 ### When something goes wrong
 
@@ -292,9 +316,11 @@ Both screens show the same progress from the moment the computers reconnect. Rig
 | "This code is locked" | 3 attempts failed. | Ask the sender for a new code (**New code**). The link does not change. |
 | "Connection lost" | The network dropped, or the other computer went to sleep or was closed. | Start the reception again with the same link and code: it resumes where it stopped. |
 | "This link has expired" | More than 24 hours have passed. | The sender creates a new link. |
-| "Another file with the same name already exists at the destination" | A file with the same name, but different, is already in the destination folder. | Choose another destination, or move the old file. Lugus Transfer never overwrites anything. |
-| "The file read back from the disk does not match the source" | What was written on the disk is not what was sent: a disk, cable or connection problem on the recipient's side. | Start the reception again: the file is received again from the start. If it happens again, check the destination disk. |
-| "A file changed at the sender's since the link was created" | The source file was modified, or was still being written when the link was created. | The sender waits until the copy or export is finished, then creates a new link. |
+| "Another file with the same name already exists at the destination" | A file with the same name, but different, is already in the destination folder. | The other files go on; this one shows as failed in the summary. Choose another destination, or move the old file, then ask for a new link. Lugus Transfer never overwrites anything. |
+| "The file read back from the disk does not match the source" | What was written on the disk is not what was sent: a disk, cable or connection problem on the recipient's side. | The other files go on; this one shows as failed. Ask for a new link: it will be received again from the start. If it happens again, check the destination disk. |
+| "A file changed at the sender's since the link was created" | The source file was modified, or was still being written when the link was created. | The other files go on. The sender waits until the copy or export is finished, then creates a new link for this file. |
+| "Not enough space at the destination: X needed, Y left" | The chosen files do not fit on the destination disk. | Free up some space or choose another destination, then start again with the same link and code. |
+| "Incompatible version: the sender uses another version of Lugus Transfer" | The two computers do not have compatible versions (for example 0.3 and 0.4). | Install the latest version on both sides. |
 
 ## 9. Good practice
 
@@ -308,7 +334,12 @@ Both screens show the same progress from the moment the computers reconnect. Rig
 ## 10. FAQ
 
 **How fast is it?**
-As fast as the slower of the two connections allows, often the sender's upload speed. On the same local network, the transfer runs at local network speed. The *Path* box says whether the connection is *local network*, *direct* or *relay*; a relay is slower.
+As fast as the slower of the two connections allows, often the sender's upload speed. On the same local network, the transfer runs at the speed of the local network, and it stays fast between two cities or two countries. The *Path* box shows whether the connection is *local network*, *direct* or *relay*. A relay is slower: the box turns orange (1) and, after 10 seconds, a note explains it (2). Lugus Transfer keeps trying to connect directly; a company or hotel firewall can prevent it.
+
+<p align="center"><img src="guide/18_relay_en.png" width="860" alt="Connection through a relay"></p>
+
+**Can I limit the speed?**
+Yes, in the Settings: no limit, or from 10 to 500 Mbit/s. The limit applies right away, even during a transfer.
 
 **Is there a size limit?**
 No. Lugus Transfer is made for very large files and whole shoot days.

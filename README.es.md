@@ -27,7 +27,7 @@ Ve a la **[página de Releases](https://github.com/tetsujin28/lugus-transfer/rel
 | macOS (Intel y Apple Silicon) | `Lugus_Transfer_x.y.z_universal.dmg` |
 | Línea de comandos (opcional) | `lugus_x.y.z_windows.exe`, `lugus_x.y.z_macos` |
 
-Los dos ordenadores necesitan Lugus Transfer. El remitente y el destinatario no necesitan el mismo sistema: un Mac puede enviar a un PC, y al revés.
+Los dos ordenadores necesitan Lugus Transfer. El remitente y el destinatario no necesitan el mismo sistema: un Mac puede enviar a un PC, y al revés. Desde la versión 0.4, un enlace creado por la versión 0.3 se rechaza: actualiza los dos ordenadores.
 
 **Primer arranque.** La aplicación todavía no está firmada, así que tu sistema mostrará un aviso una sola vez:
 - **Windows**: haz clic en «Más información» y después en «Ejecutar de todas formas».
@@ -44,10 +44,14 @@ Tu navegador también puede marcar la descarga como inusual o peligrosa: es habi
 - **Elige lo que envías, elige lo que recibes.** Suelta carpetas o archivos, de uno o varios discos, un depósito tras otro. Desmarca lo que no debe salir, y después el destinatario desmarca lo que no necesita de momento (originales, proxies, archivos anexos, o archivo por archivo).
 - **Primero los proxies.** Los proxies y los archivos anexos llegan antes que los originales, para que el montaje pueda empezar antes.
 - **Verificado en el disco del destinatario.** Cada archivo se relee desde el disco de destino evitando la caché del sistema, y se compara bloque a bloque, y entero, con el hash del origen (BLAKE3). Un archivo solo recibe su nombre definitivo cuando está verificado.
-- **Se reanuda justo donde se detuvo.** Tras un corte de red, una ventana cerrada o un ordenador en reposo, vuelve a lanzar la recepción: se conserva cada bloque ya escrito y comprobado, y las dos pantallas muestran el mismo avance.
+- **Un archivo con error no lo detiene todo.** Si un archivo ha cambiado en el equipo del remitente, o si ya existe en el destino otro archivo con el mismo nombre, los demás siguen. Un balance «verificados / con error» aparece en los dos lados, y el MHL solo incluye los archivos verificados.
+- **El espacio se comprueba antes de recibir.** El espacio libre del destino aparece al elegir los archivos; si la selección no cabe, Lugus Transfer lo dice antes de empezar.
+- **Se reanuda justo donde se detuvo, en segundos.** Tras un corte de red, una ventana cerrada o un ordenador en reposo, vuelve a lanzar la recepción con el mismo enlace y el mismo código: cada bloque ya escrito y comprobado se conserva, no se relee nada sin necesidad, y las dos pantallas muestran el mismo avance.
 - **Un MHL a la llegada.** Se escribe un archivo MHL 1.1 en xxHash64 en la carpeta recibida, legible por [Bandua MHL Companion](https://github.com/tetsujin28/bandua-mhl-companion), Silverstack, ShotPut Pro, Hedge…
 - **Acuse de recibo.** El remitente recibe un aviso cuando todo se ha recibido y verificado al otro lado.
-- **Claro en cada paso.** Pasos numerados y una frase de estado indican lo que ocurre y lo que hay que hacer, también durante las últimas comprobaciones después del 100 %.
+- **Rápido, incluso a distancia.** La transferencia mantiene una buena velocidad entre dos ciudades o dos países. Un límite de velocidad, en los Ajustes, evita saturar la red de un rodaje o de una oficina.
+- **Claro en cada paso.** Pasos numerados y una frase de estado indican lo que ocurre y lo que hay que hacer, también durante las últimas comprobaciones después del 100 %. El tiempo restante incluye la verificación y anuncia la hora de fin; el paso por un relé, más lento, se indica.
+- **Aviso al terminar.** Una notificación del sistema, con sonido si quieres, y un resumen de la entrega para copiar o guardar en el informe de producción.
 - **Mantiene el ordenador despierto** durante toda la transferencia.
 - **Modo Noctiluca.** Programa la recepción para la noche (a la 01:00, por ejemplo) y suspende o apaga el ordenador cuando todo esté verificado.
 - **Cifrado de extremo a extremo.** Incluso cuando la transferencia pasa por un relé público, solo los dos ordenadores pueden leer los archivos.
@@ -82,7 +86,7 @@ El **[manual de uso completo](docs/GUIDE.es.md)** recorre cada pantalla, el modo
 - **Conexión**: QUIC ([iroh](https://www.iroh.computer)), directa siempre que es posible (red local, IPv6, puertos abiertos automáticamente con UPnP, PCP o NAT-PMP, hole punching). Si no, recurre a los relés públicos de iroh, donde el tráfico sigue cifrado de extremo a extremo.
 - **Código**: `NNNN-palabra-C`, 4 cifras, una palabra entre 2048 y un dígito de control (algoritmo de Damm). Las erratas se detectan en el ordenador del destinatario, sin gastar ningún intento. 3 intentos por código, con una espera creciente entre intentos. Tras 3 fallos, solo se sustituye el código, el enlace sigue siendo el mismo.
 - **Autenticación**: SPAKE2, ligada a las claves de los dos ordenadores y a la sesión TLS. El remitente solo demuestra que conoce el código después de comprobar la prueba del destinatario.
-- **Transferencia**: bloques de 4 MiB, 4 archivos en paralelo. Cada bloque se comprueba con su hash antes de escribirse, y se anota en un diario (`.lugus-journal`) que sirve para reanudar.
+- **Transferencia**: bloques de 4 MiB, 4 archivos en paralelo. Cada bloque se comprueba con su hash antes de escribirse, y se anota en un diario (`.lugus-journal`) que sirve para reanudar. Ventanas QUIC ampliadas (16 MiB por archivo) para mantener la velocidad cuando el ida y vuelta es largo; un ordenador que desaparece sin avisar se detecta en 10 segundos, y la transferencia puede reanudarse enseguida.
 - **Verificación**: los archivos se escriben como `.lugus-part`, se releen sin la caché del sistema (`FILE_FLAG_NO_BUFFERING`, `F_NOCACHE`, `posix_fadvise`), se comparan bloque a bloque y enteros con el BLAKE3 del origen, y después reciben su fecha original y su nombre definitivo.
 
 ## Línea de comandos
@@ -90,8 +94,8 @@ El **[manual de uso completo](docs/GUIDE.es.md)** recorre cada pantalla, el modo
 La herramienta `lugus` hace lo mismo que la aplicación, para scripts o un ordenador sin pantalla:
 
 ```
-lugus send <archivo o carpeta> [--apres veille|extinction]
-lugus receive <enlace> --code <código> --dest <carpeta> [--depart 01:00] [--apres veille|extinction]
+lugus send <archivo o carpeta> [--apres veille|extinction] [--limit <Mbit/s>]
+lugus receive <enlace> --code <código> --dest <carpeta> [--depart 01:00] [--apres veille|extinction] [--limit <Mbit/s>]
 lugus code [código a comprobar]
 ```
 

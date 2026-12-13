@@ -27,7 +27,7 @@ Go to the **[Releases page](https://github.com/tetsujin28/lugus-transfer/release
 | macOS (Intel and Apple Silicon) | `Lugus_Transfer_x.y.z_universal.dmg` |
 | Command line (optional) | `lugus_x.y.z_windows.exe`, `lugus_x.y.z_macos` |
 
-Both computers need Lugus Transfer. The sender and the recipient do not need the same system: a Mac can send to a PC and the other way round.
+Both computers need Lugus Transfer. The sender and the recipient do not need the same system: a Mac can send to a PC and the other way round. Since version 0.4, a link created by version 0.3 is refused: update both computers.
 
 **First launch.** The app is not signed yet, so your system will warn you once:
 - **Windows**: click "More info", then "Run anyway".
@@ -44,10 +44,14 @@ Your browser may also flag the download as unusual or dangerous: this is common 
 - **Choose what you send, choose what you receive.** Drop folders or files, from one or several drives, one drop after another. Untick what should not go, then the recipient unticks what they do not need right now (originals, proxies, sidecar files, or file by file).
 - **Proxies first.** Proxies and sidecar files arrive before the originals, so the editor can start sooner.
 - **Verified on the recipient's disk.** Each file is read back from the destination disk with the system cache bypassed, and compared block by block, then as a whole, with the hash of the source (BLAKE3). A file only gets its final name once it is verified.
-- **Resumes exactly where it stopped.** After a network cut, a closed window or a computer gone to sleep, start the reception again: every block already written and checked is kept, and both screens show the same progress.
+- **One failed file does not stop everything.** If a file has changed at the sender's, or another file with the same name already exists at the destination, the other files go on. A "verified / failed" summary appears on both sides, and the MHL only lists the verified files.
+- **Space is checked before receiving.** The free space at the destination is shown when you choose the files; if the selection does not fit, Lugus Transfer says so before starting.
+- **Resumes exactly where it stopped, in seconds.** After a network cut, a closed window or a computer gone to sleep, start the reception again with the same link and code: every block already written and checked is kept, nothing is read again for nothing, and both screens show the same progress.
 - **MHL on arrival.** An MHL 1.1 file in xxHash64 is written in the received folder, readable by [Bandua MHL Companion](https://github.com/tetsujin28/bandua-mhl-companion), Silverstack, ShotPut Pro, Hedge…
 - **Delivery receipt.** The sender is told when everything has been received and verified on the other side.
-- **Clear at every step.** Numbered steps and a status line say what is happening and what to do, including during the final checks after 100 %.
+- **Fast, even far away.** The transfer keeps a good speed between two cities or two countries. A speed limit, in the Settings, avoids saturating the network of a set or an office.
+- **Clear at every step.** Numbered steps and a status line say what is happening and what to do, including during the final checks after 100 %. The remaining time includes the verification and gives the end time; a slower path through a relay is pointed out.
+- **Told when it is done.** A system notification, with a sound if you like, and a delivery summary to copy or save for the production report.
 - **Keeps the computer awake** during the whole transfer.
 - **Noctiluca mode.** Schedule the reception for the night (01:00 for example), then put the computer to sleep or shut it down once everything is verified.
 - **Encrypted end to end.** Even when the transfer goes through a public relay, nobody but the two computers can read the files.
@@ -82,7 +86,7 @@ The **[full user guide](docs/GUIDE.md)** walks through every screen, the Noctilu
 - **Connection**: QUIC ([iroh](https://www.iroh.computer)), direct whenever possible (local network, IPv6, ports opened automatically with UPnP, PCP or NAT-PMP, hole punching). Otherwise, falls back on iroh's public relays, where traffic stays encrypted end to end.
 - **Code**: `NNNN-word-C`, 4 digits, one word out of 2048 and a check digit (Damm algorithm). Typos are caught on the recipient's computer, without using up an attempt. 3 attempts per code, with a growing delay between attempts. After 3 failures, only the code is replaced, the link stays the same.
 - **Authentication**: SPAKE2, bound to the keys of both computers and to the TLS session. The sender only proves it knows the code after checking the recipient's proof.
-- **Transfer**: 4 MiB blocks, 4 files in parallel. Each block is checked against its hash before being written, and logged in a journal (`.lugus-journal`) used to resume.
+- **Transfer**: 4 MiB blocks, 4 files in parallel. Each block is checked against its hash before being written, and logged in a journal (`.lugus-journal`) used to resume. Larger QUIC windows (16 MiB per file) keep the speed up when the round trip is long; a computer that disappears without notice is detected within 10 seconds, so the transfer can resume right away.
 - **Verification**: files are written as `.lugus-part`, read back without the system cache (`FILE_FLAG_NO_BUFFERING`, `F_NOCACHE`, `posix_fadvise`), compared block by block and as a whole with the BLAKE3 hash of the source, then given their original date and final name.
 
 ## Command line
@@ -90,8 +94,8 @@ The **[full user guide](docs/GUIDE.md)** walks through every screen, the Noctilu
 The `lugus` tool does the same as the app, for scripts or a computer without a screen:
 
 ```
-lugus send <file or folder> [--apres veille|extinction]
-lugus receive <link> --code <code> --dest <folder> [--depart 01:00] [--apres veille|extinction]
+lugus send <file or folder> [--apres veille|extinction] [--limit <Mbit/s>]
+lugus receive <link> --code <code> --dest <folder> [--depart 01:00] [--apres veille|extinction] [--limit <Mbit/s>]
 lugus code [code to check]
 ```
 

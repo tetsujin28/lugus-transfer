@@ -2,7 +2,7 @@
 // Fonctionne dans l'app Tauri (window.__TAURI__) ou en mode démo dans un navigateur.
 "use strict";
 
-let VERSION = "0.3.0"; // remplacé au démarrage par la version de l'application
+let VERSION = "0.4.0"; // remplacé au démarrage par la version de l'application
 const $ = (id) => document.getElementById(id);
 const store = {
   get(k, d) { try { const v = localStorage.getItem("lugus." + k); return v == null ? d : JSON.parse(v); } catch { return d; } },
@@ -12,6 +12,8 @@ const store = {
 // ------------------------------------------------------------------ Langue
 
 let LANG = store.get("lang", null) || ((navigator.language || "fr").slice(0, 2));
+// Deux-points : espace avant en français seulement.
+const colon = () => (LANG === "fr" ? " : " : ": ");
 if (!I18N[LANG]) LANG = "fr";
 const t = (k, vars) => {
   let s = (I18N[LANG] && I18N[LANG][k]) ?? I18N.fr[k] ?? k;
@@ -284,7 +286,7 @@ function demoBackend() {
     cancel: async () => stopAll(),
     open: async () => log(t("demo_open"), "dim"),
     reveal: async () => log(t("demo_reveal"), "dim"),
-    notify: async (title, body) => log(`[notification] ${title} : ${body}`, "dim"),
+    notify: async (title, body) => log(`[notification] ${title}${colon()}${body}`, "dim"),
     saveText: async (name, content) => { console.log(content); return `/Users/demo/Documents/${name}`; },
     setRateLimit: async () => {},
     openReleases: async () => log(t("demo_open"), "dim"),
@@ -499,7 +501,7 @@ async function addSources(paths) {
     found = await api.scan(paths);
   } catch (e) {
     const msg = String(e);
-    const text = msg.startsWith("lugus:") ? t(msg.slice(6)) : engineError(msg).known ? engineError(msg).text : t("read_fail") + " : " + msg;
+    const text = msg.startsWith("lugus:") ? t(msg.slice(6)) : engineError(msg).known ? engineError(msg).text : t("read_fail") + colon() + msg;
     hint("srcHint", text, "bad");
     return;
   }
@@ -510,7 +512,7 @@ async function addSources(paths) {
     hint("srcHint", note ? t(note) : "");
     syncSendPicker(off);
   } catch (e) {
-    hint("srcHint", t("read_fail") + " : " + e, "bad");
+    hint("srcHint", t("read_fail") + colon() + e, "bad");
   }
   renderDrop(); renderGo();
 }
@@ -910,7 +912,7 @@ function addFile(e) {
 function addFailed(e) {
   const el = document.createElement("div");
   el.className = "failed";
-  el.innerHTML = `<span class="cross">✕</span><span class="p" title="${esc(e.path)} : ${esc(t("fail_" + e.reason))}">${esc(e.path)}</span><span class="s">${fmtBytes(e.size)}</span>`;
+  el.innerHTML = `<span class="cross">✕</span><span class="p" title="${esc(e.path)}${colon()}${esc(t("fail_" + e.reason))}">${esc(e.path)}</span><span class="s">${fmtBytes(e.size)}</span>`;
   $("files").prepend(el);
 }
 
@@ -919,13 +921,13 @@ function addFailed(e) {
 const FAILED_SHOWN = 8;
 function failedList(failed) {
   const items = failed.slice(0, FAILED_SHOWN)
-    .map((f) => `<li><span class="cross">✕</span> <b>${esc(f.path)}</b> (${fmtBytes(f.size)}) : ${esc(t("fail_" + f.reason))}</li>`).join("");
+    .map((f) => `<li><span class="cross">✕</span> <b>${esc(f.path)}</b> (${fmtBytes(f.size)})${colon()}${esc(t("fail_" + f.reason))}</li>`).join("");
   const more = failed.length > FAILED_SHOWN ? `<li class="more">${esc(t("fail_more", { n: failed.length - FAILED_SHOWN }))}</li>` : "";
   return `<ul class="failed">${items}${more}</ul>`;
 }
 
 function logFailed(failed) {
-  for (const f of failed) log(`✕ ${f.path} : ${t("fail_" + f.reason)}`, "err");
+  for (const f of failed) log(`✕ ${f.path}${colon()}${t("fail_" + f.reason)}`, "err");
 }
 
 // Fin avec des fichiers en échec : bandeau orange, barre de vérification à sa
@@ -981,7 +983,7 @@ function summaryText(side, e) {
   ];
   if (failed.length) {
     lines.push(t("sum_files_failed", { n: failed.length }));
-    for (const f of failed) lines.push(`  ✕ ${f.path} (${fmtBytes(f.size)}) : ${t("fail_" + f.reason)}`);
+    for (const f of failed) lines.push(`  ✕ ${f.path} (${fmtBytes(f.size)})${colon()}${t("fail_" + f.reason)}`);
   }
   if (e.seconds > 0) lines.push(t("sum_speed", { speed: fmtBytes(e.bytes / e.seconds) + "/s" }));
   const routes = S.routes || new Set();

@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">Lugus Transfer, manual de uso</h1>
-<p align="center"><b>Versión 0.3.0 (beta) · Windows y macOS</b></p>
+<p align="center"><b>Versión 0.4.0 (beta) · Windows y macOS</b></p>
 <p align="center">
   <a href="GUIDE.md">English</a> · <a href="GUIDE.fr.md">Français</a> · <b>Español</b>
 </p>
@@ -76,7 +76,7 @@ En el primer arranque, Lugus Transfer muestra un aviso de exención de responsab
 Durante una transferencia, la parte derecha muestra:
 - una fila de **pasos numerados**, con el paso actual resaltado;
 - una **frase de estado**, en palabras sencillas, que dice lo que ocurre y lo que hay que hacer;
-- el **avance**: porcentaje, una barra azul para los datos transferidos, una barra verde para los datos ya verificados en el disco del destinatario, velocidad, tiempo restante, tiempo transcurrido y camino de red (*red local*, *directa* o *relé*);
+- el **avance**: porcentaje, una barra azul para los datos transferidos, una barra verde para los datos ya verificados en el disco del destinatario, velocidad (la velocidad media una vez terminada la transferencia), tiempo restante (verificación incluida) con la hora de fin prevista, tiempo transcurrido y camino de red (*red local*, *directa* o *relé*, en naranja);
 - el **registro** y, al recibir, la lista de **archivos verificados**.
 
 Arriba, la etiqueta junto al nombre de la aplicación resume el estado: *Listo*, *Preparando*, *Publicando*, *En espera*, *Enviando*, *Buscando*, *Elección*, *Recibiendo*, *Noctiluca*, *Verificado*, *Error*, *Detenido*.
@@ -89,7 +89,12 @@ Al iniciar, Lugus Transfer pregunta una vez a GitHub si existe una versión más
 
 <p align="center"><img src="guide/15_update_es.png" width="520" alt="Hay una nueva versión disponible"></p>
 
-La rueda dentada abre los **Ajustes**. La casilla **Buscar nuevas versiones** (1) está marcada por defecto; desmárcala para que la aplicación no contacte nunca con GitHub. No se envía ningún otro dato durante esta comprobación.
+La rueda dentada abre los **Ajustes**:
+
+1. **Avisarme al terminar una transferencia**: aparece una notificación del sistema cuando la recepción o la entrega termina, o si hay un error. En Windows, aparece con la aplicación instalada, no siempre con la versión portable.
+2. **Con sonido**: el sonido de notificación del sistema.
+3. **Límite de velocidad de este equipo**: ninguno, o de 10 a 500 Mbit/s, para no saturar la red de un rodaje o de una oficina. Se aplica enseguida, incluso durante una transferencia, al enviar y al recibir; si los dos ordenadores tienen límite, cuenta el más bajo. Durante una transferencia, aparece bajo la velocidad.
+4. **Buscar nuevas versiones**: marcada por defecto; desmárcala para que la aplicación no contacte nunca con GitHub. No se envía ningún otro dato durante esta comprobación.
 
 <p align="center"><img src="guide/16_settings_es.png" width="620" alt="Los ajustes"></p>
 
@@ -152,7 +157,7 @@ Deja Lugus Transfer abierto. Cuando el destinatario introduce el código, la fra
 
 1. **El porcentaje y la barra azul**: lo que ha recibido el destinatario.
 2. **La barra verde**: lo que ya se ha releído y verificado en el disco del destinatario. Cada archivo se verifica en cuanto está completo, así que la barra verde sigue a la azul.
-3. **Velocidad, tiempo restante, tiempo transcurrido y camino de red.**
+3. **Velocidad, tiempo restante, tiempo transcurrido y camino de red.** El tiempo restante incluye la verificación en el equipo del destinatario y da la hora de fin prevista. Al final, la casilla *Velocidad* muestra la velocidad media.
 4. **El registro**: conexión, código, archivos elegidos por el destinatario.
 5. **Detener**: termina la transferencia y cierra el enlace. No se pierde nada de lo ya recibido al otro lado (ver la sección 8).
 
@@ -177,6 +182,10 @@ Cuando todo está enviado, la transferencia todavía no ha terminado. El destina
 2. El aviso **✓ ENTREGADO Y VERIFICADO** da el número de archivos y el tamaño, releídos y verificados en el disco del destinatario.
 
 El destinatario ha enviado un acuse de recibo autenticado: solo puede venir de la persona que introdujo el código correcto. Puedes cerrar Lugus Transfer. El enlace ya se ha usado: para enviar a otra persona, crea un nuevo enlace.
+
+Una notificación del sistema te avisa (consulta los Ajustes). El aviso ofrece también **Copiar el resumen** y **Guardar el resumen…**: un texto con el contenido, las horas, el volumen, la velocidad media, el camino de red y la huella del acuse, para el informe de producción.
+
+**Entrega incompleta.** Si uno o varios archivos no se han podido entregar (modificados en tu equipo desde que se creó el enlace, o distintos de un archivo con el mismo nombre en el equipo del destinatario), los demás llegan igualmente. El aviso se pone naranja, **ENTREGA INCOMPLETA**, y enumera los archivos con error y el motivo. Para enviarlos, corrige la causa y crea un nuevo enlace.
 
 ## 5. Recibir material, paso a paso
 
@@ -204,6 +213,7 @@ Una vez aceptado el código, aparece el contenido que ofrece el remitente, todo 
 2. **Los filtros rápidos**: **Todo**, **Nada**, **Originales**, **Proxies**, **Anexos**. Aquí se han desmarcado los originales para recibir primero los proxies.
 3. **El árbol**, con una casilla para cada archivo y cada carpeta.
 4. **Recibir la selección** inicia la transferencia.
+5. **El espacio libre** en el destino, bajo la selección. Si la selección no cabe, un mensaje rojo indica lo que hace falta y lo que queda, y **Recibir la selección** aparece en gris: desmarca archivos, o detén y elige otro destino. Lo que ya está en el destino no cuenta.
 
 Lo que dejes de lado ahora podrás recibirlo más tarde con el mismo enlace y el mismo código: los archivos ya recibidos y verificados se saltan.
 
@@ -238,10 +248,23 @@ Cuando todo está recibido, Lugus Transfer termina de releer los últimos archiv
 <p align="center"><img src="guide/13_received_es.png" width="860" alt="Recibido y verificado"></p>
 
 1. El aviso **✓ RECIBIDO Y VERIFICADO**: número de archivos, tamaño, duración y camino de red.
-2. **Abrir la carpeta** abre la carpeta recibida, **Mostrar el MHL** muestra el archivo MHL.
+2. **Abrir la carpeta** abre la carpeta recibida, **Mostrar el MHL** muestra el archivo MHL. **Copiar el resumen** y **Guardar el resumen…** dan un texto para el informe de producción: contenido, horas, volumen, velocidad media, camino de red, carpeta y MHL. No se escribe nada en la carpeta de los brutos sin que lo pidas.
 3. **La lista de archivos verificados.**
 
 El MHL se llama `<nombre>_lugus_<fecha>.mhl`, por ejemplo `D04_lugus_2026-11-15_143212.mhl`. Nunca sobrescribe un MHL que ya esté en la carpeta, como el que escribe Bandua en el rodaje.
+
+Una notificación del sistema también te avisa del final (consulta los Ajustes).
+
+### Recepción incompleta
+
+Si algunos archivos no se han podido recibir, los demás llegan igualmente, verificados:
+
+<p align="center"><img src="guide/17_received_partial_es.png" width="860" alt="Recepción incompleta"></p>
+
+1. El aviso naranja **RECEPCIÓN INCOMPLETA** da el número de archivos verificados y enumera los archivos con error, con el motivo: modificado o ilegible en el equipo del remitente, otro archivo con el mismo nombre ya en el destino (Lugus Transfer nunca sobrescribe nada), o una relectura que no coincide con el origen.
+2. El **registro** señala cada archivo con error, en rojo, en cuanto falla.
+
+El MHL solo contiene los archivos verificados. Para recibir los demás, corrige la causa, pide un nuevo enlace al remitente y elige el mismo destino.
 
 ## 6. Modo Noctiluca: recibir de noche
 
@@ -267,9 +290,10 @@ Todo esto ocurre en segundo plano, sin nada que ajustar.
 2. **El código nunca viaja.** Los dos ordenadores se demuestran mutuamente que conocen el código (SPAKE2) sin enviarlo nunca. Quien intercepte el enlace no aprende nada, y solo tiene 3 intentos.
 3. **Cada bloque se comprueba.** Los archivos viajan en bloques de 4 MB. El remitente calcula el hash de cada bloque al leerlo de su disco; el destinatario lo comprueba antes de escribir el bloque.
 4. **Escritura segura.** Cada archivo se escribe primero con un nombre temporal (`.lugus-part`), con un diario (`.lugus-journal`) que anota cada bloque escrito. Un archivo solo recibe su nombre real **cuando está verificado**. Un archivo con su nombre definitivo es, por tanto, un archivo comprobado.
-5. **Verificación en el disco, no en memoria.** Al final de cada archivo, el destinatario lo relee del disco evitando la caché del sistema, y compara cada bloque, y después el archivo entero, con el hash del origen (BLAKE3). Ante la menor diferencia, el archivo se rechaza y su avance se borra, para que se reciba de nuevo desde el principio.
+5. **Verificación en el disco, no en memoria.** Al final de cada archivo, el destinatario lo relee del disco evitando la caché del sistema, y compara cada bloque, y después el archivo entero, con el hash del origen (BLAKE3). Ante la menor diferencia, el archivo se rechaza y su avance se borra, para que se reciba de nuevo desde el principio. Los demás archivos siguen: un archivo con error no detiene la entrega.
 6. **Fechas originales conservadas.** Los archivos recibidos toman la fecha de modificación del origen.
 7. **Acuse de recibo autenticado.** Al final, el destinatario envía al remitente un acuse que solo él puede producir. Es lo que pone la pantalla del remitente en *Entregado y verificado*.
+8. **Espacio comprobado antes de empezar.** Lugus Transfer compara el tamaño de la selección con el espacio libre del destino, con un margen, y no empieza si no cabe.
 
 ## 8. Interrupciones y errores
 
@@ -278,9 +302,9 @@ Todo esto ocurre en segundo plano, sin nada que ajustar.
 Corte de red, ventana cerrada, ordenador en reposo, **Detener** pulsado por error: la transferencia puede reanudarse justo donde se detuvo.
 
 - **En el lado del remitente**, nada que hacer: Lugus Transfer sigue esperando, el enlace sigue siendo válido (24 horas). Si el remitente cerró Lugus Transfer o pulsó **Detener**, crea un nuevo enlace para los mismos archivos y lo envía.
-- **En el lado del destinatario**, vuelve a lanzar la recepción con el enlace y el código (los mismos o los nuevos) y **el mismo destino**. Cada archivo se reanuda tras su último bloque escrito y comprobado; los archivos ya completos se releen y se verifican otra vez, y después se saltan.
+- **En el lado del destinatario**, vuelve a lanzar la recepción con el enlace y el código (los mismos, o los nuevos), y **el mismo destino**. Cada archivo se reanuda tras su último bloque escrito y comprobado. Los archivos ya completos y verificados no se releen mientras Lugus Transfer siga abierto; tras un reinicio, se releen una vez antes de saltarlos.
 
-Las dos pantallas muestran el mismo avance desde que los ordenadores vuelven a conectarse. Justo después de una reanudación, la barra verde puede empezar más abajo que la azul: los archivos ya presentes se releen una vez más antes de contar como verificados.
+Las dos pantallas muestran el mismo avance desde que los ordenadores vuelven a conectarse. Si el destinatario ha pulsado **Detener** o ha cerrado Lugus Transfer, la reanudación empieza enseguida. Tras un corte de red, un reposo o un bloqueo, el remitente tarda unos diez segundos en notar que la conexión anterior se ha perdido; después, la reanudación empieza sola.
 
 ### Cuando algo va mal
 
@@ -292,9 +316,11 @@ Las dos pantallas muestran el mismo avance desde que los ordenadores vuelven a c
 | «Este código está bloqueado» | Han fallado 3 intentos. | Pide un nuevo código al remitente (**Nuevo código**). El enlace no cambia. |
 | «Conexión perdida» | La red se ha cortado, o el otro ordenador ha entrado en reposo o se ha cerrado. | Vuelve a lanzar la recepción con el mismo enlace y el mismo código: se reanuda donde se detuvo. |
 | «Este enlace ha caducado» | Han pasado más de 24 horas. | El remitente crea un nuevo enlace. |
-| «Ya existe en el destino otro archivo con el mismo nombre» | Un archivo con el mismo nombre, pero distinto, ya está en la carpeta de destino. | Elige otro destino o mueve el archivo antiguo. Lugus Transfer nunca sobrescribe nada. |
-| «El archivo releído del disco no coincide con el origen» | Lo que se escribió en el disco no es lo que se envió: un problema de disco, de cable o de conexión en el equipo del destinatario. | Vuelve a lanzar la recepción: el archivo se recibe de nuevo desde el principio. Si se repite, revisa el disco de destino. |
-| «Un archivo ha cambiado en el equipo del remitente desde que se creó el enlace» | El archivo de origen se ha modificado, o todavía se estaba escribiendo cuando se creó el enlace. | El remitente espera a que termine la copia o la exportación y crea un nuevo enlace. |
+| «Ya existe en el destino otro archivo con el mismo nombre» | Un archivo con el mismo nombre, pero distinto, ya está en la carpeta de destino. | Los demás archivos siguen; este aparece con error en el balance. Elige otro destino, o mueve el archivo antiguo, y pide un nuevo enlace. Lugus Transfer nunca sobrescribe nada. |
+| «El archivo releído del disco no coincide con el origen» | Lo que se escribió en el disco no es lo que se envió: un problema de disco, de cable o de conexión en el equipo del destinatario. | Los demás archivos siguen; este aparece con error. Pide un nuevo enlace: se recibirá de nuevo desde el principio. Si vuelve a ocurrir, comprueba el disco de destino. |
+| «Un archivo ha cambiado en el equipo del remitente desde que se creó el enlace» | El archivo de origen se ha modificado, o todavía se estaba escribiendo cuando se creó el enlace. | Los demás archivos siguen. El remitente espera a que termine la copia o la exportación y crea un nuevo enlace para este archivo. |
+| «No hay espacio suficiente en el destino: hacen falta X, quedan Y» | Los archivos elegidos no caben en el disco de destino. | Libera espacio o elige otro destino, y vuelve a lanzar la recepción con el mismo enlace y el mismo código. |
+| «Versión incompatible: el remitente usa otra versión de Lugus Transfer» | Los dos ordenadores no tienen versiones compatibles (por ejemplo 0.3 y 0.4). | Instala la versión más reciente en los dos. |
 
 ## 9. Buenas prácticas
 
@@ -308,7 +334,12 @@ Las dos pantallas muestran el mismo avance desde que los ordenadores vuelven a c
 ## 10. Preguntas frecuentes
 
 **¿Qué velocidad tiene?**
-La que permita la más lenta de las dos conexiones, a menudo la subida del remitente. En una misma red local, la transferencia va a la velocidad de la red local. La casilla *Ruta* indica si la conexión es *red local*, *directa* o *relé*; un relé es más lento.
+La que permita la más lenta de las dos conexiones, a menudo la subida del remitente. En una misma red local, la transferencia va a la velocidad de la red local, y sigue siendo rápida entre dos ciudades o dos países. La casilla *Camino* indica si la conexión es *red local*, *directa* o *relé*. Un relé es más lento: la casilla se pone naranja (1) y, a los 10 segundos, un recuadro lo explica (2). Lugus Transfer sigue intentando una conexión directa; un cortafuegos de empresa o de hotel puede impedirlo.
+
+<p align="center"><img src="guide/18_relay_es.png" width="860" alt="Conexión a través de un relé"></p>
+
+**¿Puedo limitar la velocidad?**
+Sí, en los Ajustes: sin límite, o de 10 a 500 Mbit/s. El límite se aplica enseguida, incluso durante una transferencia.
 
 **¿Hay un límite de tamaño?**
 No. Lugus Transfer está hecho para archivos muy grandes y jornadas de rodaje completas.
