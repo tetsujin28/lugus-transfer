@@ -4,6 +4,13 @@
 const I18N = {
   fr: {
     ready: "Prêt", demo: "Mode démo : données simulées", about: "À propos",
+    notify_title: "Notification", notify_end: "Me prévenir à la fin d'un transfert", notify_sound: "Avec un son",
+    notify_end_sub: "Une notification du système s'affiche quand la réception ou la livraison est terminée, ou en cas d'erreur. Sous Windows, elle s'affiche avec l'application installée (pas toujours avec la version portable).",
+    notif_received: "Réception terminée", notif_received_body: "{n} fichier(s), {size}, vérifiés sur ton disque.",
+    notif_received_partial: "Réception incomplète", notif_received_partial_body: "{n} fichier(s) vérifié(s), {f} en échec.",
+    notif_delivered: "Livraison terminée", notif_delivered_body: "{n} fichier(s), {size}, vérifiés chez le destinataire.",
+    notif_delivered_partial: "Livraison incomplète", notif_delivered_partial_body: "{n} fichier(s) vérifié(s) chez le destinataire, {f} en échec.",
+    notif_error: "Transfert arrêté",
     settings: "Réglages", updates_title: "Versions", update_check: "Vérifier les nouvelles versions", update_check_sub: "Une fois au lancement, l'application demande à GitHub si une version plus récente existe. Aucune autre donnée n'est envoyée. Désactive cette case pour qu'elle ne contacte jamais GitHub.", update_badge: "v{v} disponible", update_title: "Une nouvelle version est disponible : ouvrir la page de téléchargement", version_title: "Version de l'application",
     send: "Envoyer", receive: "Recevoir",
     what_to_send: "À envoyer", drop_title: "Glisse ici des dossiers ou des fichiers", drop_sub: "de plusieurs disques ou dossiers si besoin : ce que tu glisses s'ajoute à ce qui est déjà là",
@@ -128,6 +135,13 @@ const I18N = {
 
   en: {
     ready: "Ready", demo: "Demo mode: simulated data", about: "About",
+    notify_title: "Notification", notify_end: "Notify me when a transfer ends", notify_sound: "With a sound",
+    notify_end_sub: "A system notification appears when the reception or delivery is finished, or when an error occurs. On Windows, it appears with the installed app (not always with the portable version).",
+    notif_received: "Reception finished", notif_received_body: "{n} file(s), {size}, verified on your disk.",
+    notif_received_partial: "Incomplete reception", notif_received_partial_body: "{n} file(s) verified, {f} failed.",
+    notif_delivered: "Delivery finished", notif_delivered_body: "{n} file(s), {size}, verified at the recipient's.",
+    notif_delivered_partial: "Incomplete delivery", notif_delivered_partial_body: "{n} file(s) verified at the recipient's, {f} failed.",
+    notif_error: "Transfer stopped",
     settings: "Settings", updates_title: "Versions", update_check: "Check for new versions", update_check_sub: "Once at startup, the app asks GitHub whether a newer version exists. Nothing else is sent. Untick this box so the app never contacts GitHub.", update_badge: "v{v} available", update_title: "A new version is available: open the download page", version_title: "Application version",
     send: "Send", receive: "Receive",
     what_to_send: "To send", drop_title: "Drop folders or files here", drop_sub: "from several drives or folders if needed: what you drop is added to what is already there",
@@ -252,6 +266,13 @@ const I18N = {
 
   es: {
     ready: "Listo", demo: "Modo demo: datos simulados", about: "Acerca de",
+    notify_title: "Notificación", notify_end: "Avisarme al terminar una transferencia", notify_sound: "Con sonido",
+    notify_end_sub: "Aparece una notificación del sistema cuando la recepción o la entrega termina, o si hay un error. En Windows, aparece con la aplicación instalada (no siempre con la versión portable).",
+    notif_received: "Recepción terminada", notif_received_body: "{n} archivo(s), {size}, verificados en tu disco.",
+    notif_received_partial: "Recepción incompleta", notif_received_partial_body: "{n} archivo(s) verificado(s), {f} con error.",
+    notif_delivered: "Entrega terminada", notif_delivered_body: "{n} archivo(s), {size}, verificados en el equipo del destinatario.",
+    notif_delivered_partial: "Entrega incompleta", notif_delivered_partial_body: "{n} archivo(s) verificado(s) en el equipo del destinatario, {f} con error.",
+    notif_error: "Transferencia detenida",
     settings: "Ajustes", updates_title: "Versiones", update_check: "Buscar nuevas versiones", update_check_sub: "Una vez al iniciar, la aplicación pregunta a GitHub si existe una versión más reciente. No se envía ningún otro dato. Desmarca esta casilla para que no contacte nunca con GitHub.", update_badge: "v{v} disponible", update_title: "Hay una nueva versión disponible: abrir la página de descarga", version_title: "Versión de la aplicación",
     send: "Enviar", receive: "Recibir",
     what_to_send: "A enviar", drop_title: "Arrastra aquí carpetas o archivos", drop_sub: "de varios discos o carpetas si hace falta: lo que sueltes se suma a lo que ya está",
