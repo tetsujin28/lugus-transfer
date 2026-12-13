@@ -20,10 +20,10 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
-use iroh::address_lookup::{AddrFilter, AddressLookup};
+use iroh::address_lookup::{AddrFilter, AddressLookup, MemoryLookup};
 use iroh::endpoint::{presets, QuicTransportConfig, VarInt};
 pub use iroh::endpoint::{Connection, RecvStream, SendStream};
-use iroh::{Endpoint, PublicKey, RelayMode, SecretKey, TransportAddr};
+use iroh::{Endpoint, EndpointAddr, PublicKey, RelayMode, SecretKey, TransportAddr};
 use iroh_mainline_address_lookup::DhtAddressLookup;
 use lugus_core::error::{Coded, ErrorCode};
 use lugus_core::link::LugusLink;
@@ -100,10 +100,18 @@ pub const STREAM_WINDOW: u32 = 16 * 1024 * 1024;
 /// illimitée).
 pub const CONNECTION_WINDOW: u32 = 64 * 1024 * 1024;
 
+/// Délai au bout duquel une connexion muette est déclarée perdue, en
+/// millisecondes. iroh envoie un battement toutes les 5 s : une machine
+/// partie sans prévenir (plantage, coupure réseau) est détectée en 10 s, au
+/// lieu de 30 s par défaut. Pendant ce délai, l'émetteur reste occupé avec
+/// l'ancienne connexion et ne peut pas accepter la reprise.
+pub const IDLE_TIMEOUT_MS: u32 = 10_000;
+
 /// Réglages QUIC de Lugus. Mesurés avec `examples/bench_quic.rs` (aller-retour
 /// simulé de 30, 80 et 150 ms) : voir `docs/ROADMAP.md`.
 pub fn transport_config() -> QuicTransportConfig {
     QuicTransportConfig::builder()
+        .max_idle_timeout(Some(VarInt::from_u32(IDLE_TIMEOUT_MS).into()))
         .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
         .receive_window(VarInt::from_u32(CONNECTION_WINDOW))
         .send_window(u64::from(CONNECTION_WINDOW))
@@ -115,9 +123,62 @@ pub struct Beacon {
     endpoint: Endpoint,
 }
 
+/// Réseau où chercher l'autre machine.
+#[derive(Debug, Clone, Default)]
+pub enum Network {
+    /// Internet : DHT BitTorrent et relais. C'est le seul réseau de
+    /// l'application et de la ligne de commande.
+    #[default]
+    Internet,
+    /// Tests : 127.0.0.1 seulement, sans relais ni DHT. L'émetteur inscrit son
+    /// adresse dans ce carnet partagé en mémoire, le destinataire l'y trouve.
+    Local(MemoryLookup),
+}
+
+impl Network {
+    /// Réseau de test, avec un carnet d'adresses neuf à partager entre
+    /// l'émetteur et le destinataire.
+    pub fn local() -> Self {
+        Network::Local(MemoryLookup::new())
+    }
+}
+
 impl Beacon {
-    /// Crée un endpoint avec une clé neuve. Doit être appelé dans un runtime Tokio.
+    /// Crée un endpoint avec une clé neuve, sur internet. Doit être appelé dans
+    /// un runtime Tokio.
     pub async fn bind(role: Role) -> Result<Self> {
+        Self::bind_on(role, &Network::Internet).await
+    }
+
+    /// Comme `bind`, sur le réseau choisi.
+    pub async fn bind_on(role: Role, network: &Network) -> Result<Self> {
+        let book = match network {
+            Network::Internet => return Self::bind_internet(role).await,
+            Network::Local(book) => book,
+        };
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .secret_key(SecretKey::generate())
+            .alpns(vec![ALPN.to_vec()])
+            .relay_mode(RelayMode::Disabled)
+            .transport_config(transport_config())
+            .address_lookup(book.clone())
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0")
+            .map_err(net_err)?
+            .bind()
+            .await
+            .map_err(net_err)?;
+        if role == Role::Sender {
+            let addr = endpoint
+                .bound_sockets()
+                .into_iter()
+                .fold(EndpointAddr::new(endpoint.id()), EndpointAddr::with_ip_addr);
+            book.add_endpoint_info(addr);
+        }
+        Ok(Self { endpoint })
+    }
+
+    async fn bind_internet(role: Role) -> Result<Self> {
         let secret_key = SecretKey::generate();
 
         // Clé éphémère et lien privé : on peut publier les adresses IP, pas
@@ -241,6 +302,22 @@ impl Beacon {
     /// Ferme proprement l'endpoint et ses connexions.
     pub async fn close(self) {
         self.endpoint.close().await;
+    }
+}
+
+/// Session abandonnée sans `close` (bouton Arrêter, tâche annulée) : on ferme
+/// quand même proprement, pour que l'autre machine le sache tout de suite et
+/// n'attende pas le délai d'inactivité. Sans cela, l'émetteur resterait
+/// occupé avec la connexion morte et refuserait la reprise pendant ce délai.
+impl Drop for Beacon {
+    fn drop(&mut self) {
+        if self.endpoint.is_closed() {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let endpoint = self.endpoint.clone();
+            runtime.spawn(async move { endpoint.close().await });
+        }
     }
 }
 

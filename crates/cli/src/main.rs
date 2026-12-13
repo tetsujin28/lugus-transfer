@@ -104,6 +104,7 @@ async fn main() -> Result<()> {
                         .map(|path| SourceSpec { path, only: None })
                         .collect(),
                     end_action: apres,
+                    network: Default::default(),
                 },
                 emit,
                 receiver,
@@ -132,6 +133,7 @@ async fn main() -> Result<()> {
                     parallel,
                     start_at: depart,
                     end_action: apres,
+                    network: Default::default(),
                 },
                 printer(None),
                 None,
