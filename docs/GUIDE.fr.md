@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">Lugus Transfer, mode d'emploi</h1>
-<p align="center"><b>Version 0.3.0 (bêta) · Windows et macOS</b></p>
+<p align="center"><b>Version 0.4.0 (bêta) · Windows et macOS</b></p>
 <p align="center">
   <a href="GUIDE.md">English</a> · <b>Français</b> · <a href="GUIDE.es.md">Español</a>
 </p>
@@ -76,7 +76,7 @@ Au premier lancement, Lugus Transfer affiche un avertissement de non-responsabil
 Pendant un transfert, la partie droite affiche :
 - une frise d'**étapes numérotées**, l'étape en cours mise en évidence ;
 - une **phrase d'état**, en clair, qui dit ce qui se passe et ce qu'il faut faire ;
-- l'**avancement** : pourcentage, barre bleue pour les données transférées, barre verte pour les données déjà vérifiées sur le disque du destinataire, débit, temps restant, temps écoulé et chemin réseau (*réseau local*, *direct* ou *relais*) ;
+- l'**avancement** : pourcentage, barre bleue pour les données transférées, barre verte pour les données déjà vérifiées sur le disque du destinataire, débit (le débit moyen une fois le transfert fini), temps restant (vérification comprise) avec l'heure de fin prévue, temps écoulé et chemin réseau (*réseau local*, *direct* ou *relais*, en orange) ;
 - le **journal** et, en réception, la liste des **fichiers vérifiés**.
 
 En haut, le badge à côté du nom de l'application résume l'état : *Prêt*, *Préparation*, *Publication*, *En attente*, *Envoi*, *Recherche*, *Choix*, *Réception*, *Noctiluca*, *Vérifié*, *Erreur*, *Arrêté*.
@@ -89,7 +89,12 @@ Au lancement, Lugus Transfer demande une fois à GitHub si une version plus réc
 
 <p align="center"><img src="guide/15_update_fr.png" width="520" alt="Une nouvelle version est disponible"></p>
 
-La roue dentée ouvre les **Réglages**. La case **Vérifier les nouvelles versions** (1) est cochée par défaut ; décochez-la pour que l'application ne contacte jamais GitHub. Aucune autre donnée n'est envoyée lors de cette vérification.
+La roue dentée ouvre les **Réglages** :
+
+1. **Me prévenir à la fin d'un transfert** : une notification du système s'affiche quand la réception ou la livraison est terminée, ou en cas d'erreur. Sous Windows, elle s'affiche avec l'application installée, pas toujours avec la version portable.
+2. **Avec un son** : le son de notification du système.
+3. **Limite de débit de cette machine** : aucune, ou de 10 à 500 Mbit/s, pour ne pas saturer le réseau d'un plateau ou d'un bureau. Elle s'applique tout de suite, même pendant un transfert, à l'envoi comme à la réception ; si les deux ordinateurs ont une limite, c'est la plus basse qui compte. Pendant un transfert, elle est rappelée sous le débit.
+4. **Vérifier les nouvelles versions** : cochée par défaut ; décochez-la pour que l'application ne contacte jamais GitHub. Aucune autre donnée n'est envoyée lors de cette vérification.
 
 <p align="center"><img src="guide/16_settings_fr.png" width="620" alt="Les réglages"></p>
 
@@ -152,7 +157,7 @@ Laissez Lugus Transfer ouvert. Quand le destinataire saisit le code, la phrase d
 
 1. **Le pourcentage et la barre bleue** : ce que le destinataire a reçu.
 2. **La barre verte** : ce qui a déjà été relu et vérifié sur le disque du destinataire. Chaque fichier est vérifié dès qu'il est complet : la barre verte suit la bleue.
-3. **Débit, temps restant, temps écoulé et chemin réseau.**
+3. **Débit, temps restant, temps écoulé et chemin réseau.** Le temps restant tient compte de la vérification chez le destinataire et donne l'heure de fin prévue. À la fin, la case *Débit* affiche le débit moyen.
 4. **Le journal** : connexion, code, fichiers choisis par le destinataire.
 5. **Arrêter** : met fin au transfert et ferme le lien. Rien de ce qui a déjà été reçu n'est perdu de l'autre côté (voir la section 8).
 
@@ -177,6 +182,10 @@ Quand tout est envoyé, le transfert n'est pas encore fini. Le destinataire reli
 2. Le bandeau **✓ LIVRÉ ET VÉRIFIÉ** donne le nombre de fichiers et la taille, relus et vérifiés sur le disque du destinataire.
 
 Le destinataire a envoyé un accusé de réception authentifié : il ne peut venir que de la personne qui a saisi le bon code. Vous pouvez fermer Lugus Transfer. Le lien a alors servi : pour envoyer à quelqu'un d'autre, créez un nouveau lien.
+
+Une notification du système vous prévient (voir les Réglages). Le bandeau propose aussi **Copier le résumé** et **Enregistrer le résumé…** : un texte avec le contenu, les heures, le volume, le débit moyen, le chemin réseau et l'empreinte de l'accusé, pour le rapport de production.
+
+**Livraison incomplète.** Si un ou plusieurs fichiers n'ont pas pu être livrés (modifiés chez vous depuis la création du lien, ou différents d'un fichier du même nom chez le destinataire), les autres arrivent quand même. Le bandeau devient orange, **LIVRAISON INCOMPLÈTE**, et liste les fichiers en échec avec la raison. Pour les envoyer, corrigez la cause, puis créez un nouveau lien.
 
 ## 5. Recevoir des rushes, pas à pas
 
@@ -204,6 +213,7 @@ Une fois le code accepté, le contenu proposé par l'expéditeur s'affiche, tout
 2. **Les filtres rapides** : **Tout**, **Rien**, **Originaux**, **Proxys**, **Annexes**. Ici, les originaux ont été décochés pour recevoir d'abord les proxys.
 3. **L'arbre**, avec une case pour chaque fichier et chaque dossier.
 4. **Recevoir la sélection** lance le transfert.
+5. **L'espace libre** à destination, sous la sélection. Si la sélection ne tient pas, un message rouge indique ce qu'il faut et ce qui reste, et **Recevoir la sélection** est grisé : décochez des fichiers, ou arrêtez et choisissez une autre destination. Ce qui est déjà à destination n'est pas compté.
 
 Ce que vous laissez de côté maintenant pourra être reçu plus tard avec le même lien et le même code : les fichiers déjà reçus et vérifiés sont sautés.
 
@@ -238,10 +248,23 @@ Quand tout est reçu, Lugus Transfer finit de relire les derniers fichiers :
 <p align="center"><img src="guide/13_received_fr.png" width="860" alt="Reçu et vérifié"></p>
 
 1. Le bandeau **✓ REÇU ET VÉRIFIÉ** : nombre de fichiers, taille, durée et chemin réseau.
-2. **Ouvrir le dossier** ouvre le dossier reçu, **Afficher le MHL** montre le fichier MHL.
+2. **Ouvrir le dossier** ouvre le dossier reçu, **Afficher le MHL** montre le fichier MHL. **Copier le résumé** et **Enregistrer le résumé…** donnent un texte pour le rapport de production : contenu, heures, volume, débit moyen, chemin réseau, dossier et MHL. Rien n'est écrit d'office dans le dossier des rushes.
 3. **La liste des fichiers vérifiés.**
 
 Le MHL s'appelle `<nom>_lugus_<date>.mhl`, par exemple `J04_lugus_2026-11-15_143212.mhl`. Il n'écrase jamais un MHL déjà présent dans le dossier, comme celui écrit par Bandua sur le plateau.
+
+Une notification du système vous prévient aussi de la fin (voir les Réglages).
+
+### Réception incomplète
+
+Si certains fichiers n'ont pas pu être reçus, les autres arrivent quand même, vérifiés :
+
+<p align="center"><img src="guide/17_received_partial_fr.png" width="860" alt="Réception incomplète"></p>
+
+1. Le bandeau orange **RÉCEPTION INCOMPLÈTE** donne le nombre de fichiers vérifiés et liste les fichiers en échec, avec la raison : modifié ou illisible chez l'expéditeur, autre fichier du même nom déjà à destination (Lugus Transfer n'écrase jamais rien), ou relecture qui ne correspond pas à la source.
+2. Le **journal** signale chaque fichier en échec, en rouge, dès que l'échec se produit.
+
+Le MHL ne contient que les fichiers vérifiés. Pour recevoir les autres, corrigez la cause, puis demandez un nouveau lien à l'expéditeur et choisissez la même destination.
 
 ## 6. Mode Noctiluca : recevoir pendant la nuit
 
@@ -267,9 +290,10 @@ Tout cela se passe en arrière-plan, sans réglage de votre part.
 2. **Le code ne circule jamais.** Les deux ordinateurs se prouvent mutuellement qu'ils connaissent le code (SPAKE2) sans jamais l'envoyer. Quelqu'un qui intercepte le lien n'apprend rien, et n'a que 3 essais.
 3. **Chaque bloc est contrôlé.** Les fichiers circulent par blocs de 4 Mo. L'expéditeur calcule le hash de chaque bloc au moment où il le lit sur son disque ; le destinataire le contrôle avant d'écrire le bloc.
 4. **Écriture sûre.** Chaque fichier est d'abord écrit sous un nom temporaire (`.lugus-part`), avec un journal (`.lugus-journal`) qui note chaque bloc écrit. Un fichier ne prend son vrai nom **qu'une fois vérifié**. Un fichier qui porte son nom définitif est donc un fichier contrôlé.
-5. **Vérification sur le disque, pas en mémoire.** À la fin de chaque fichier, le destinataire le relit sur le disque en contournant le cache du système, et compare chaque bloc, puis le fichier entier, au hash de la source (BLAKE3). Au moindre écart, le fichier est refusé et sa progression effacée, pour qu'il soit reçu à nouveau depuis le début.
+5. **Vérification sur le disque, pas en mémoire.** À la fin de chaque fichier, le destinataire le relit sur le disque en contournant le cache du système, et compare chaque bloc, puis le fichier entier, au hash de la source (BLAKE3). Au moindre écart, le fichier est refusé et sa progression effacée, pour qu'il soit reçu à nouveau depuis le début. Les autres fichiers continuent : un fichier en échec n'arrête pas la livraison.
 6. **Dates d'origine conservées.** Les fichiers reçus prennent la date de modification de la source.
 7. **Accusé de réception authentifié.** À la fin, le destinataire envoie à l'expéditeur un accusé que lui seul peut produire. C'est lui qui fait passer l'écran de l'expéditeur à *Livré et vérifié*.
+8. **Place vérifiée avant de commencer.** Lugus Transfer compare la taille de la sélection à l'espace libre de la destination, avec une marge, et ne commence pas si elle ne tient pas.
 
 ## 8. Interruptions et erreurs
 
@@ -278,9 +302,9 @@ Tout cela se passe en arrière-plan, sans réglage de votre part.
 Coupure du réseau, fenêtre fermée, ordinateur mis en veille, **Arrêter** cliqué par erreur : le transfert peut reprendre exactement là où il s'est arrêté.
 
 - **Côté expéditeur**, rien à faire : Lugus Transfer reste en attente, le lien reste valable (24 heures). Si l'expéditeur a fermé Lugus Transfer ou cliqué sur **Arrêter**, il crée un nouveau lien pour les mêmes fichiers et le transmet.
-- **Côté destinataire**, relancez la réception avec le lien et le code (les mêmes, ou les nouveaux), et **la même destination**. Chaque fichier reprend après son dernier bloc écrit et contrôlé ; les fichiers déjà complets sont relus et vérifiés à nouveau, puis sautés.
+- **Côté destinataire**, relancez la réception avec le lien et le code (les mêmes, ou les nouveaux), et **la même destination**. Chaque fichier reprend après son dernier bloc écrit et contrôlé. Les fichiers déjà complets et vérifiés ne sont pas relus tant que Lugus Transfer est resté ouvert ; après un redémarrage, ils sont relus une fois avant d'être sautés.
 
-Les deux écrans affichent le même avancement dès que les ordinateurs se reconnectent. Juste après une reprise, la barre verte peut repartir plus bas que la bleue : les fichiers déjà présents sont relus une fois de plus avant d'être comptés comme vérifiés.
+Les deux écrans affichent le même avancement dès que les ordinateurs se reconnectent. Si le destinataire a cliqué sur **Arrêter** ou fermé Lugus Transfer, la reprise démarre aussitôt. Après une coupure du réseau, une mise en veille ou un plantage, l'expéditeur met une dizaine de secondes à constater que l'ancienne connexion est perdue ; la reprise démarre ensuite toute seule.
 
 ### En cas d'erreur
 
@@ -292,9 +316,11 @@ Les deux écrans affichent le même avancement dès que les ordinateurs se recon
 | « Ce code est bloqué » | 3 essais ont échoué. | Demandez un nouveau code à l'expéditeur (**Nouveau code**). Le lien ne change pas. |
 | « Connexion perdue » | Le réseau a coupé, ou l'autre ordinateur s'est mis en veille ou a été fermé. | Relancez la réception avec le même lien et le même code : elle reprend là où elle s'est arrêtée. |
 | « Ce lien a expiré » | Plus de 24 heures se sont écoulées. | L'expéditeur crée un nouveau lien. |
-| « Un autre fichier du même nom existe déjà à destination » | Un fichier de même nom, mais différent, se trouve déjà dans le dossier de destination. | Choisissez une autre destination, ou déplacez l'ancien fichier. Lugus Transfer n'écrase jamais rien. |
-| « Le fichier relu sur le disque ne correspond pas à la source » | Ce qui a été écrit sur le disque n'est pas ce qui a été envoyé : problème de disque, de câble ou de connexion chez le destinataire. | Relancez la réception : le fichier est reçu à nouveau depuis le début. Si cela se reproduit, vérifiez le disque de destination. |
-| « Un fichier a changé chez l'expéditeur depuis la création du lien » | Le fichier source a été modifié, ou était encore en cours d'écriture à la création du lien. | L'expéditeur attend la fin de la copie ou de l'export, puis crée un nouveau lien. |
+| « Un autre fichier du même nom existe déjà à destination » | Un fichier de même nom, mais différent, se trouve déjà dans le dossier de destination. | Les autres fichiers continuent ; celui-ci apparaît en échec dans le bilan. Choisissez une autre destination, ou déplacez l'ancien fichier, puis demandez un nouveau lien. Lugus Transfer n'écrase jamais rien. |
+| « Le fichier relu sur le disque ne correspond pas à la source » | Ce qui a été écrit sur le disque n'est pas ce qui a été envoyé : problème de disque, de câble ou de connexion chez le destinataire. | Les autres fichiers continuent ; celui-ci apparaît en échec. Demandez un nouveau lien : il sera reçu à nouveau depuis le début. Si cela se reproduit, vérifiez le disque de destination. |
+| « Un fichier a changé chez l'expéditeur depuis la création du lien » | Le fichier source a été modifié, ou était encore en cours d'écriture à la création du lien. | Les autres fichiers continuent. L'expéditeur attend la fin de la copie ou de l'export, puis crée un nouveau lien pour ce fichier. |
+| « Pas assez de place à destination : il faut X, il reste Y » | Les fichiers choisis ne tiennent pas sur le disque de destination. | Libérez de la place ou choisissez une autre destination, puis relancez avec le même lien et le même code. |
+| « Version incompatible : l'expéditeur utilise une autre version de Lugus Transfer » | Les deux ordinateurs n'ont pas des versions compatibles (par exemple 0.3 et 0.4). | Installez la version la plus récente des deux côtés. |
 
 ## 9. Bonnes pratiques
 
@@ -308,7 +334,12 @@ Les deux écrans affichent le même avancement dès que les ordinateurs se recon
 ## 10. Questions fréquentes
 
 **Quelle est la vitesse ?**
-Celle que permet la plus lente des deux connexions, souvent le débit montant de l'expéditeur. Sur un même réseau local, le transfert va à la vitesse du réseau local. La case *Chemin* indique si la connexion est *réseau local*, *direct* ou *relais* ; un relais est plus lent.
+Celle que permet la plus lente des deux connexions, souvent le débit montant de l'expéditeur. Sur un même réseau local, le transfert va à la vitesse du réseau local, et il reste rapide entre deux villes ou deux pays. La case *Chemin* indique si la connexion est *réseau local*, *direct* ou *relais*. Un relais est plus lent : la case passe en orange (1) et, au bout de 10 secondes, un encadré l'explique (2). Lugus Transfer continue d'essayer une connexion directe ; un pare-feu d'entreprise ou d'hôtel peut l'en empêcher.
+
+<p align="center"><img src="guide/18_relay_fr.png" width="860" alt="Connexion par un relais"></p>
+
+**Puis-je limiter le débit ?**
+Oui, dans les Réglages : aucune limite, ou de 10 à 500 Mbit/s. La limite s'applique tout de suite, même pendant un transfert.
 
 **Y a-t-il une limite de taille ?**
 Non. Lugus Transfer est fait pour de très gros fichiers et des journées de tournage entières.

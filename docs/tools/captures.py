@@ -21,12 +21,14 @@ CODE = "4821-lanterne-7"
 SEL = {
     "modes": ".modes", "drop": "#drop", "picks": ".picks", "after": "#sendForm > div:last-child",
     "go": "#go", "stop": "#stop", "lang": "#lang", "about": "#about", "verBadge": "#verBadge", "settings": "#settings",
-    "optUpdate": "#modalBox .opt", "chip": "#chip", "lid": "#lidWarn",
+    "optNotify": "#modalBox .opt:has(#optNotify)", "optSound": "#modalBox .opt:has(#optSound)",
+    "optLimit": "#modalBox .opt:has(#optLimit)", "optUpdate": "#modalBox .opt:has(#optUpdate)", "chip": "#chip", "lid": "#lidWarn",
     "clear": "#clearSource", "status": "#status", "steps": "#steps", "phase": "#phase",
     "picker": "#picker", "tools": "#pickTools", "tree": "#tree", "sum": "#pickSum", "pickOk": "#pickOk",
     "share": "#share", "shareLink": "#shareLink", "pub": "#pub", "shareCode": "#shareCode",
     "copyRow": "#copyLink", "codeRow": "#share .row:nth-of-type(2)", "newCode": "#newCode", "tip": "#share .valid",
     "prog": "#prog", "pct": "#prog .pct", "bar": "#prog > .track", "vtrack": "#prog .vtrack", "metrics": "#prog .metrics",
+    "route": "#prog .metrics .m:has(#route)", "relayNote": "#relayNote",
     "log": "#log", "files": "#files", "banner": "#banner", "bannerBtns": "#banner .row",
     "link": "#link", "code": "#code", "dest": "#recvForm .pick", "night": "#night",
     "modal": "#modalBox", "modalOk": "#modalOk", "warnbox": "#modalBox .warnbox",
@@ -45,7 +47,7 @@ async def shot(page, name):
     json.dump(boxes, open(OUT / f"{name}.json", "w"))
     print("  ", name)
 
-async def fresh(browser, lang, accepted=True, newer=None):
+async def fresh(browser, lang, accepted=True, newer=None, extra=""):
     ctx = await browser.new_context(viewport={"width": 1280, "height": 820}, device_scale_factor=SCALE, locale=lang)
     page = await ctx.new_page()
     # Recherche de nouvelle version : jamais de vraie requête. Sans `newer`, on
@@ -62,6 +64,7 @@ async def fresh(browser, lang, accepted=True, newer=None):
     init = "window.LUGUS_DEMO_RATE=110e6;"  # 110 Mo/s, une fibre à 1 Gbit/s
     init += f"window.LUGUS_DEMO_CODE='{CODE}';"
     init += f"localStorage.setItem('lugus.lang',JSON.stringify('{lang}'));localStorage.setItem('lugus.mode',JSON.stringify('send'));"
+    init += extra
     if accepted:
         init += "localStorage.setItem('lugus.accepted',JSON.stringify(true));"
     await page.add_init_script(init)
@@ -140,11 +143,35 @@ async def main(lang):
         await page.context.close()
 
         # --- Version et réglages
-        page = await fresh(b, lang, newer="0.3.0")
+        page = await fresh(b, lang, newer="0.5.0",
+                           extra="localStorage.setItem('lugus.rateLimit',JSON.stringify(100));")
         await run(page, 500)
         await shot(page, f"update_{lang}")
         await page.click("#settings"); await run(page, 300)
         await shot(page, f"settings_{lang}")
+        await page.context.close()
+
+        # --- Réception incomplète (deux originaux en échec)
+        page = await fresh(b, lang, extra="window.LUGUS_DEMO_FAIL=true;")
+        await page.click("#modeRecv"); await run(page, 100)
+        await page.fill("#link", LINK); await page.fill("#code", CODE)
+        await page.click("#pickDest"); await run(page, 600)
+        await page.click("#go")
+        await until(page, "!document.querySelector('#picker').classList.contains('hidden')")
+        await run(page, 200)
+        await page.click("#pickOk")
+        await until(page, "!document.querySelector('#banner').classList.contains('hidden')", step=2000)
+        await run(page, 300)
+        await shot(page, f"recv_partial_{lang}")
+        await page.context.close()
+
+        # --- Connexion par un relais
+        page = await fresh(b, lang, extra="window.LUGUS_DEMO_RELAY=true;window.LUGUS_DEMO_RATE=22e6;")
+        await page.click("#pickFolder"); await run(page, 300)
+        await page.evaluate("document.activeElement.blur()")
+        await page.click("#go")
+        await until(page, "S.stepIdx >= S.steps.indexOf('transfer') && !document.querySelector('#relayNote').classList.contains('hidden') && parseInt(document.querySelector('#pct').textContent) >= 8", step=2000)
+        await shot(page, f"relay_{lang}")
         await page.context.close()
 
         # --- Mode Noctiluca

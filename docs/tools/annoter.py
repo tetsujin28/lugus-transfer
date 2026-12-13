@@ -75,6 +75,7 @@ def readme(name, src, lang):
 share = lambda R: union([R["shareLink"], R["copyRow"]])
 code = lambda R: union([R["shareCode"], R["newCode"]])
 top = lambda R: union([R["verBadge"], R["lang"], R["settings"], R["about"]])
+sumonly = lambda R: [R["sum"][0], R["sum"][1], min(R["sum"][2], R["pickOk"][0] - 90), R["sum"][3]]
 bars = lambda R: union([R["pct"], R["bar"]])
 
 for L in ["fr", "en", "es"]:
@@ -87,14 +88,16 @@ for L in ["fr", "en", "es"]:
     make("06_send_verify", "send_verify", L, [("phase", 1), ("vtrack", 2)])
     make("07_delivered", "send_done", L, [("steps", 1), ("banner", 2)])
     make("08_receive_form", "recv_form", L, [("link", 1), ("code", 2), ("dest", 3), ("night", 4), ("go", 5, 8, "left")])
-    make("09_receive_choose", "recv_choose", L, [("phase", 1), ("tools", 2), ("tree", 3), ("pickOk", 4, 8, "left")])
+    make("09_receive_choose", "recv_choose", L, [("phase", 1), ("tools", 2), ("tree", 3), ("pickOk", 4, 8, "left"), (sumonly, 5, 6)])
     make("10_receive_progress", "recv_progress", L, [(bars, 1), ("vtrack", 2), ("files", 3)])
     make("11_receive_verify", "recv_verify", L, [("phase", 1), ("vtrack", 2)])
     make("12_receive_mhl", "recv_mhl", L, [("steps", 1), ("phase", 2)], crop=["status"], margin=30)
-    make("13_received", "recv_done", L, [("banner", 1), ("bannerBtns", 2), ("files", 3)])
+    make("13_received", "recv_done", L, [("banner", 1), ("bannerBtns", 2, 8, "left"), ("files", 3)])
     make("14_noctiluca", "recv_night", L, [("night", 1), ("steps", 2), ("phase", 3)])
     make("15_update", "update", L, [("verBadge", None, 6)], crop=["verBadge", "about"], margin=24, maxw=900)
-    make("16_settings", "settings", L, [("optUpdate", 1, 8)], crop=["modal"], margin=24)
+    make("16_settings", "settings", L, [("optNotify", 1, 6), ("optSound", 2, 6), ("optLimit", 3, 6), ("optUpdate", 4, 6)], crop=["modal"], margin=24)
+    make("17_received_partial", "recv_partial", L, [("banner", 1), ("log", 2)])
+    make("18_relay", "relay", L, [("route", 1), ("relayNote", 2)])
     readme("link", "send_link", L)
     readme("choose", "recv_choose", L)
     readme("received", "recv_done", L)

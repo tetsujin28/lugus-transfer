@@ -2,7 +2,7 @@
 
 Application gratuite de Domingo Olmo Martin (Dom), directeur de la photographie : transfert de rushes directement d'une machine à l'autre, sans serveur à maintenir, avec un lien et un code. Chaque fichier est relu sur le disque de destination, sans le cache du système, et comparé à la source ; un MHL 1.1 est écrit à l'arrivée.
 
-Windows et macOS (binaire universel). Le code doit rester compatible Linux. Licence MIT. Version : v0.3.0 (bêta). App sœur de [Bandua](https://github.com/tetsujin28/bandua) (déchargement) et d'[Ataecina](https://github.com/tetsujin28/ataecina) (récupération).
+Windows et macOS (binaire universel). Le code doit rester compatible Linux. Licence MIT. Version : v0.4.0 (bêta). App sœur de [Bandua](https://github.com/tetsujin28/bandua) (déchargement) et d'[Ataecina](https://github.com/tetsujin28/ataecina) (récupération).
 
 **Lire `docs/ROADMAP.md`** avant tout travail de fond : état du projet, priorités, choix et pistes écartées.
 
@@ -14,7 +14,7 @@ Windows et macOS (binaire universel). Le code doit rester compatible Linux. Lice
 - Quand une tâche peut être faite par un modèle moins puissant (Sonnet, Haiku), **le signaler à Dom avant de la faire**.
 - **Aucun tiret cadratin (caractère U+2014)** dans les textes écrits pour Dom : interface, README, messages de commit. Utiliser virgules, points ou parenthèses.
 - Échanges, commentaires et messages de commit en français.
-- Interface **toujours en trois langues** (français, anglais, espagnol) : toute nouvelle chaîne s'ajoute dans `ui/i18n.js`, dans les trois langues. Les erreurs du moteur restent en français ; l'interface les reconnaît (`ENGINE_ERRORS` dans `ui/app.js`) et les traduit : un nouveau message d'erreur destiné à l'utilisateur s'y ajoute.
+- Interface **toujours en trois langues** (français, anglais, espagnol) : toute nouvelle chaîne s'ajoute dans `ui/i18n.js`, dans les trois langues. Les erreurs du moteur restent en français, mais chaque erreur destinée à l'utilisateur porte un code stable (`lugus_core::error::ErrorCode`, avec ses paramètres) : l'interface affiche la chaîne `err_<code>` de `ui/i18n.js`. Un nouveau cas d'erreur reçoit un code et sa chaîne dans les trois langues ; ne jamais renommer un code existant. `ENGINE_ERRORS` dans `ui/app.js` ne sert plus que de secours (erreurs réseau sans code).
 - README : `README.md` (anglais, langue principale), `README.fr.md`, `README.es.md`, à tenir synchronisés, comme le mode d'emploi (`docs/GUIDE.md`, `.fr.md`, `.es.md`). Notes de version en anglais, avec FR et ES repliés.
 - Captures du mode d'emploi : `docs/tools/captures.py` puis `docs/tools/annoter.py` (mode démo, horloge figée). À refaire quand l'interface change. La page d'aide du site se fabrique ensuite avec `tools/build-guides.py` du dépôt `tetsujin28.github.io`.
 - Interface sombre, accent bleu Noctiluca (`#39c6ff`). Le vert et le rouge sont réservés à « vérifié » et « erreur ».
@@ -28,7 +28,10 @@ Toute modification du chemin de réception doit préserver :
 - la relecture sans cache (`crates/store/src/rawio.rs`, repris de Bandua : une correction faite ici est à reporter dans Bandua, et inversement) ;
 - la comparaison de chaque bloc et du fichier entier au hash BLAKE3 de la source ;
 - l'effacement du journal en cas d'échec de vérification ;
-- les tests de pannes simulées. Ajouter un test pour tout nouveau cas.
+- les tests de pannes simulées. Ajouter un test pour tout nouveau cas ;
+- le test complet `crates/transfer/tests/session_complete.rs` (vraie session sur 127.0.0.1, coupure puis reprise, temps de reprise borné).
+
+Avant de changer un réglage de performance (QUIC, lecture, écriture), le mesurer avec les bancs `crates/noctiluca/examples/bench_quic.rs` et `crates/transfer/examples/bench_source.rs`, et garder les chiffres dans le message de commit.
 
 La liste de mots `crates/core/src/wordlist_fr.txt` ne doit **jamais être réordonnée ni modifiée** : la position du mot entre dans le chiffre de contrôle du code.
 
@@ -57,7 +60,7 @@ Changer le numéro dans `Cargo.toml` (version du workspace) et `src-tauri/tauri.
 ## Commandes
 
 ```
-cargo test --workspace --exclude lugus-app     # moteur, sans l'application
+cargo test --workspace --exclude lugus-app     # moteur, sans l'application (dont la session complète, ~20 s)
 cargo run -p lugus-cli -- send <dossier>
 cargo run -p lugus-cli -- receive <lien> --code <code> --dest <dossier>
 cargo install tauri-cli --version "^2" --locked
