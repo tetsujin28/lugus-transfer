@@ -20,10 +20,10 @@ use std::net::IpAddr;
 use std::time::Duration;
 
 use anyhow::{anyhow, Result};
-use iroh::address_lookup::{AddrFilter, AddressLookup};
+use iroh::address_lookup::{AddrFilter, AddressLookup, MemoryLookup};
 use iroh::endpoint::{presets, QuicTransportConfig, VarInt};
 pub use iroh::endpoint::{Connection, RecvStream, SendStream};
-use iroh::{Endpoint, PublicKey, RelayMode, SecretKey, TransportAddr};
+use iroh::{Endpoint, EndpointAddr, PublicKey, RelayMode, SecretKey, TransportAddr};
 use iroh_mainline_address_lookup::DhtAddressLookup;
 use lugus_core::error::{Coded, ErrorCode};
 use lugus_core::link::LugusLink;
@@ -115,9 +115,62 @@ pub struct Beacon {
     endpoint: Endpoint,
 }
 
+/// Réseau où chercher l'autre machine.
+#[derive(Debug, Clone, Default)]
+pub enum Network {
+    /// Internet : DHT BitTorrent et relais. C'est le seul réseau de
+    /// l'application et de la ligne de commande.
+    #[default]
+    Internet,
+    /// Tests : 127.0.0.1 seulement, sans relais ni DHT. L'émetteur inscrit son
+    /// adresse dans ce carnet partagé en mémoire, le destinataire l'y trouve.
+    Local(MemoryLookup),
+}
+
+impl Network {
+    /// Réseau de test, avec un carnet d'adresses neuf à partager entre
+    /// l'émetteur et le destinataire.
+    pub fn local() -> Self {
+        Network::Local(MemoryLookup::new())
+    }
+}
+
 impl Beacon {
-    /// Crée un endpoint avec une clé neuve. Doit être appelé dans un runtime Tokio.
+    /// Crée un endpoint avec une clé neuve, sur internet. Doit être appelé dans
+    /// un runtime Tokio.
     pub async fn bind(role: Role) -> Result<Self> {
+        Self::bind_on(role, &Network::Internet).await
+    }
+
+    /// Comme `bind`, sur le réseau choisi.
+    pub async fn bind_on(role: Role, network: &Network) -> Result<Self> {
+        let book = match network {
+            Network::Internet => return Self::bind_internet(role).await,
+            Network::Local(book) => book,
+        };
+        let endpoint = Endpoint::builder(presets::Minimal)
+            .secret_key(SecretKey::generate())
+            .alpns(vec![ALPN.to_vec()])
+            .relay_mode(RelayMode::Disabled)
+            .transport_config(transport_config())
+            .address_lookup(book.clone())
+            .clear_ip_transports()
+            .bind_addr("127.0.0.1:0")
+            .map_err(net_err)?
+            .bind()
+            .await
+            .map_err(net_err)?;
+        if role == Role::Sender {
+            let addr = endpoint
+                .bound_sockets()
+                .into_iter()
+                .fold(EndpointAddr::new(endpoint.id()), EndpointAddr::with_ip_addr);
+            book.add_endpoint_info(addr);
+        }
+        Ok(Self { endpoint })
+    }
+
+    async fn bind_internet(role: Role) -> Result<Self> {
         let secret_key = SecretKey::generate();
 
         // Clé éphémère et lien privé : on peut publier les adresses IP, pas

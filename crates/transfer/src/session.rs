@@ -31,7 +31,7 @@ use lugus_core::protocol::{
 use lugus_core::{wire, DEFAULT_LINK_TTL_SECS, PROTOCOL_VERSION};
 use lugus_noctiluca::{
     channel_binding, current_path, net_err, recv_msg, remote_key, send_msg, Beacon, Connection,
-    RecvStream, Role, SendStream, HANDSHAKE_MAX_LEN,
+    Network, RecvStream, Role, SendStream, HANDSHAKE_MAX_LEN,
 };
 use lugus_store::mhl::{write_mhl, MhlEntry};
 use serde::{Deserialize, Serialize};
@@ -270,6 +270,10 @@ pub struct SendOptions {
     pub sources: Vec<SourceSpec>,
     #[serde(default)]
     pub end_action: EndAction,
+    /// Réseau : internet pour l'application et la ligne de commande ;
+    /// `Network::local()` pour les tests.
+    #[serde(skip)]
+    pub network: Network,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -284,6 +288,9 @@ pub struct ReceiveOptions {
     pub start_at: Option<String>,
     #[serde(default)]
     pub end_action: EndAction,
+    /// Réseau : le même que l'émetteur (internet, sauf dans les tests).
+    #[serde(skip)]
+    pub network: Network,
 }
 
 fn default_parallel() -> usize {
@@ -321,10 +328,12 @@ pub async fn run_sender(
     let mut access = AccessCode::generate().context("génération du code")?;
     let mut limiter = AttemptLimiter::default();
 
-    let beacon = Beacon::bind(Role::Sender).await?;
-    let relay = tokio::time::timeout(ONLINE_TIMEOUT, beacon.online())
-        .await
-        .is_ok();
+    let beacon = Beacon::bind_on(Role::Sender, &options.network).await?;
+    let internet = matches!(options.network, Network::Internet);
+    let relay = internet
+        && tokio::time::timeout(ONLINE_TIMEOUT, beacon.online())
+            .await
+            .is_ok();
     let manifest = source.manifest();
     emit(Event::Ready {
         link: beacon.link().to_string(),
@@ -334,18 +343,21 @@ pub async fn run_sender(
         bytes: manifest.total_bytes(),
         relay,
     });
-    // Annulée automatiquement à la fin de la session.
-    let _publish_check = AbortOnDrop::new({
-        let emit = emit.clone();
-        let key = beacon.key();
-        tokio::spawn(async move {
-            let started = Instant::now();
-            match lugus_noctiluca::wait_until_published(key, PUBLISH_CHECK_TIMEOUT).await {
-                Ok(true) => emit(Event::Published {
-                    seconds: started.elapsed().as_secs_f32(),
-                }),
-                _ => emit(Event::PublishSlow),
-            }
+    // Annulée automatiquement à la fin de la session. Sans objet hors
+    // d'internet (tests en local).
+    let _publish_check = internet.then(|| {
+        AbortOnDrop::new({
+            let emit = emit.clone();
+            let key = beacon.key();
+            tokio::spawn(async move {
+                let started = Instant::now();
+                match lugus_noctiluca::wait_until_published(key, PUBLISH_CHECK_TIMEOUT).await {
+                    Ok(true) => emit(Event::Published {
+                        seconds: started.elapsed().as_secs_f32(),
+                    }),
+                    _ => emit(Event::PublishSlow),
+                }
+            })
         })
     });
 
@@ -699,7 +711,7 @@ pub async fn run_receiver(
     }
 
     emit(Event::Searching);
-    let beacon = Beacon::bind(Role::Receiver).await?;
+    let beacon = Beacon::bind_on(Role::Receiver, &options.network).await?;
     let started = Instant::now();
     let conn = {
         let emit = emit.clone();
