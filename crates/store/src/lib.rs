@@ -413,18 +413,23 @@ fn walk(root: &Path, dir: &Path, files: &mut Vec<FileEntry>) -> io::Result<()> {
 }
 
 fn entry(relative: String, metadata: &fs::Metadata) -> FileEntry {
-    let modified_unix = metadata
-        .modified()
-        .ok()
-        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
-        .and_then(|duration| i64::try_from(duration.as_secs()).ok());
     FileEntry {
         kind: classify(&relative),
         path: relative,
         size: metadata.len(),
-        modified_unix,
+        modified_unix: modified_unix(metadata),
         root_hash: None,
     }
+}
+
+/// Date de modification en secondes depuis l'epoch Unix, telle qu'elle est
+/// inscrite dans le manifeste.
+pub fn modified_unix(metadata: &fs::Metadata) -> Option<i64> {
+    metadata
+        .modified()
+        .ok()
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .and_then(|duration| i64::try_from(duration.as_secs()).ok())
 }
 
 fn is_ignored(file_name: &str) -> bool {
