@@ -23,6 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
+use lugus_core::error::{Coded, ErrorCode};
 use lugus_core::protocol::{FileEntry, Hash, BLOCK_SIZE};
 use xxhash_rust::xxh64::Xxh64;
 
@@ -89,13 +90,15 @@ impl Incoming {
                 let _ = fs::remove_file(&journal_path);
                 return Ok(Opened::Present(final_path));
             }
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
+            return Err(Coded::new(
+                ErrorCode::Exists,
                 format!(
                     "{} existe déjà avec une taille différente",
                     final_path.display()
                 ),
-            ));
+            )
+            .with("path", final_path.display())
+            .into_io(io::ErrorKind::AlreadyExists));
         }
 
         if let Some(parent) = final_path.parent() {
@@ -184,7 +187,12 @@ impl Incoming {
             )));
         }
         if blake3::hash(data) != blake3::Hash::from_bytes(*hash) {
-            return Err(invalid(format!("bloc altéré à {offset}")));
+            return Err(Coded::new(
+                ErrorCode::Hash,
+                format!("{} : bloc altéré à {offset}", self.final_path.display()),
+            )
+            .with("path", self.final_path.display())
+            .into_io(io::ErrorKind::InvalidData));
         }
 
         self.part.seek(SeekFrom::Start(offset))?;
@@ -224,10 +232,15 @@ impl Incoming {
                     take_back(progress, self.size);
                 }
                 self.forget_progress();
-                return Err(invalid(format!(
-                    "{} : hash du fichier différent de la source",
-                    self.final_path.display()
-                )));
+                return Err(Coded::new(
+                    ErrorCode::Hash,
+                    format!(
+                        "{} : hash du fichier différent de la source",
+                        self.final_path.display()
+                    ),
+                )
+                .with("path", self.final_path.display())
+                .into_io(io::ErrorKind::InvalidData));
             }
         }
 

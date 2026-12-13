@@ -202,7 +202,7 @@ fn printer(commands: Option<mpsc::UnboundedSender<SenderCommand>>) -> Emit {
                 human(bytes)
             )
         }
-        Event::Interrupted { message } => {
+        Event::Interrupted { message, .. } => {
             eprintln!();
             eprintln!("Transfert interrompu : {message}");
             eprintln!("En attente d'une reprise par le destinataire…");
@@ -336,7 +336,7 @@ fn printer(commands: Option<mpsc::UnboundedSender<SenderCommand>>) -> Emit {
             let _ = io::stderr().flush();
         }
         Event::EndAction { action } => eprintln!("Action de fin : {action:?}"),
-        Event::Error { message } => eprintln!("Erreur : {message}"),
+        Event::Error { message, .. } => eprintln!("Erreur : {message}"),
     }
     })
 }

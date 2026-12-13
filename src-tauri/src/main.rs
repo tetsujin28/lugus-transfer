@@ -13,15 +13,16 @@ use std::sync::{Arc, Mutex};
 use lugus_core::code::AccessCode;
 use lugus_core::link::LugusLink;
 use lugus_transfer::session::{
-    run_receiver, run_sender, Emit, Event, ReceiveOptions, SendOptions, SenderCommand,
+    error_event, run_receiver, run_sender, Emit, Event, ReceiveOptions, SendOptions, SenderCommand,
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::mpsc;
 
-/// Résultat d'une session, avec l'erreur déjà mise en texte.
-type SessionResult = Result<(), String>;
+/// Fin d'une session : en cas d'erreur, l'événement à envoyer à l'interface
+/// (message, code et paramètres).
+type SessionResult = Result<(), Event>;
 
 /// Session en cours.
 struct Running {
@@ -224,8 +225,8 @@ where
     }
     let done_app = app.clone();
     let task = tauri::async_runtime::spawn(async move {
-        if let Err(message) = session.await {
-            let _ = done_app.emit("lugus", &Event::Error { message });
+        if let Err(event) = session.await {
+            let _ = done_app.emit("lugus", &event);
         }
         if let Some(state) = done_app.try_state::<AppState>() {
             if let Ok(mut running) = state.running.lock() {
@@ -248,7 +249,7 @@ fn start_send(app: AppHandle, state: State<AppState>, options: SendOptions) -> R
     launch(app, state, Some(commands), None, async move {
         run_sender(options, emit, receiver)
             .await
-            .map_err(|e| format!("{e:#}"))
+            .map_err(|e| error_event(&e))
     })
 }
 
@@ -263,7 +264,7 @@ fn start_receive(
     launch(app, state, None, Some(choices), async move {
         run_receiver(options, emit, Some(picked))
             .await
-            .map_err(|e| format!("{e:#}"))
+            .map_err(|e| error_event(&e))
     })
 }
 

@@ -48,8 +48,11 @@ function applyLang() {
 function setLang(l) { LANG = l; store.set("lang", l); applyLang(); renderVersion(); }
 
 // ------------------------------------------------------------------ Erreurs du moteur
-// Le moteur écrit ses erreurs en français. Les cas connus sont reconnus ici et
-// affichés dans la langue de l'interface ; le texte d'origine va dans le journal.
+// Le moteur envoie pour chaque erreur connue un code stable et ses paramètres
+// (`code`, `params`) : l'interface affiche la chaîne `err_<code>` dans sa
+// langue, et le texte français d'origine va dans le journal.
+// ENGINE_ERRORS ne sert plus que de secours, pour les erreurs sans code
+// (bibliothèques réseau) et les messages des commandes sans session.
 
 const ENGINE_ERRORS = [
   [/émetteur introuvable/, "err_not_found"],
@@ -78,11 +81,21 @@ const ENGINE_ERRORS = [
   [/connexion perdue|connection lost|timed out|reset by peer|closed by peer/i, "err_connection_lost"],
 ];
 
-function engineError(raw) {
+// Paramètres du moteur à mettre en forme avant la traduction.
+const PARAM_FORMAT = { need: (v) => fmtBytes(+v), free: (v) => fmtBytes(+v) };
+// Un paramètre vide (« {path} » sans chemin) ne laisse pas de « : . ».
+const tidy = (text) => text.replace(" : .", ".").replace(": .", ".");
+
+function engineError(raw, code, params) {
   const msg = String(raw ?? "");
+  if (code && I18N.fr["err_" + code]) {
+    const vars = { path: "" };
+    for (const [k, v] of Object.entries(params || {})) vars[k] = PARAM_FORMAT[k] ? PARAM_FORMAT[k](v) : v;
+    return { text: tidy(t("err_" + code, vars)), raw: msg, known: true };
+  }
   for (const [re, key, vars] of ENGINE_ERRORS) {
     const m = msg.match(re);
-    if (m) return { text: t(key, vars ? vars(m) : null).replace(" : .", ".").replace(": .", "."), raw: msg, known: true };
+    if (m) return { text: tidy(t(key, vars ? vars(m) : null)), raw: msg, known: true };
   }
   return { text: msg, raw: msg, known: false };
 }
@@ -933,7 +946,7 @@ function onEvent(e) {
       $("share").classList.remove("hidden");
       phase("ph_interrupted", null, { key: "ph_interrupted_sub" });
       log(t("ev_interrupted"), "warn");
-      { const err = engineError(e.message); if (err.known) log(err.text, "warn"); log(err.raw, "dim"); }
+      { const err = engineError(e.message, e.code, e.params); if (err.known) log(err.text, "warn"); log(err.raw, "dim"); }
       setChip("wait", "chip_waiting");
       break;
     case "delivered":
@@ -1030,7 +1043,7 @@ function onEvent(e) {
     case "progress": progress(e); break;
     case "end_action": log(t("ev_end_" + e.action)); break;
     case "error": {
-      const err = engineError(e.message);
+      const err = engineError(e.message, e.code, e.params);
       if (!S.running) { log(err.text, "err"); if (err.known) log(err.raw, "dim"); break; }
       phase("ph_error", null, { raw: err.text }, "bad");
       finish(false, t("banner_error"), err.text);

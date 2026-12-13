@@ -15,6 +15,7 @@ use std::io;
 use std::path::{Component, Path, PathBuf};
 use std::time::UNIX_EPOCH;
 
+use lugus_core::error::{Coded, ErrorCode};
 use lugus_core::protocol::{FileEntry, FileKind, Hash, Manifest};
 
 /// Où écrire les fichiers reçus.
@@ -282,10 +283,8 @@ pub fn top_levels(paths: &[String]) -> Vec<String> {
 /// dossier a changé entre le choix et l'envoi).
 pub fn keep_only(manifest: Manifest, only: &[String]) -> io::Result<Manifest> {
     if only.is_empty() {
-        return Err(io::Error::new(
-            io::ErrorKind::InvalidInput,
-            "aucun fichier choisi",
-        ));
+        return Err(Coded::new(ErrorCode::NothingChosen, "aucun fichier choisi")
+            .into_io(io::ErrorKind::InvalidInput));
     }
     let wanted: std::collections::HashSet<&str> = only.iter().map(String::as_str).collect();
     let files: Vec<FileEntry> = manifest
@@ -294,10 +293,11 @@ pub fn keep_only(manifest: Manifest, only: &[String]) -> io::Result<Manifest> {
         .filter(|f| wanted.contains(f.path.as_str()))
         .collect();
     if files.len() != wanted.len() {
-        return Err(io::Error::new(
-            io::ErrorKind::NotFound,
+        return Err(Coded::new(
+            ErrorCode::FilesGone,
             "des fichiers choisis ont disparu ou changé de nom : choisis à nouveau le dossier",
-        ));
+        )
+        .into_io(io::ErrorKind::NotFound));
     }
     Ok(Manifest {
         name: manifest.name,
