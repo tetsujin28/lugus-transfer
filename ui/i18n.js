@@ -4,6 +4,14 @@
 const I18N = {
   fr: {
     ready: "Prêt", demo: "Mode démo : données simulées", about: "À propos",
+    sum_copy: "Copier le résumé", sum_save: "Enregistrer le résumé…", sum_copied: "Résumé copié dans le presse-papiers.",
+    sum_copy_fail: "Impossible de copier le résumé : utilise « Enregistrer le résumé… ».", sum_saved: "Résumé enregistré : {path}", sum_save_fail: "Résumé non enregistré : {raw}",
+    sum_file_recv: "Lugus_reception", sum_file_send: "Lugus_livraison",
+    sum_title_recv: "Lugus Transfer {v} : résumé de la réception", sum_title_send: "Lugus Transfer {v} : résumé de la livraison",
+    sum_content: "Contenu : {name}", sum_start: "Début : {date}", sum_end: "Fin : {date}", sum_duration: "Durée : {d}",
+    sum_files_ok: "Fichiers vérifiés : {n} ({size})", sum_files_failed: "Fichiers en échec : {n}", sum_speed: "Débit moyen : {speed}",
+    sum_path: "Chemin : {path}", sum_path_mixed: "direct et relais selon les moments", sum_folder: "Dossier : {path}",
+    sum_mhl: "MHL : {path}", sum_no_mhl: "MHL : aucun (aucun fichier vérifié)", sum_receipt: "Accusé de réception : {hash}",
     notify_title: "Notification", notify_end: "Me prévenir à la fin d'un transfert", notify_sound: "Avec un son",
     notify_end_sub: "Une notification du système s'affiche quand la réception ou la livraison est terminée, ou en cas d'erreur. Sous Windows, elle s'affiche avec l'application installée (pas toujours avec la version portable).",
     notif_received: "Réception terminée", notif_received_body: "{n} fichier(s), {size}, vérifiés sur ton disque.",
@@ -141,6 +149,14 @@ const I18N = {
 
   en: {
     ready: "Ready", demo: "Demo mode: simulated data", about: "About",
+    sum_copy: "Copy summary", sum_save: "Save summary…", sum_copied: "Summary copied to the clipboard.",
+    sum_copy_fail: "Could not copy the summary: use “Save summary…”.", sum_saved: "Summary saved: {path}", sum_save_fail: "Summary not saved: {raw}",
+    sum_file_recv: "Lugus_reception", sum_file_send: "Lugus_delivery",
+    sum_title_recv: "Lugus Transfer {v}: reception summary", sum_title_send: "Lugus Transfer {v}: delivery summary",
+    sum_content: "Content: {name}", sum_start: "Start: {date}", sum_end: "End: {date}", sum_duration: "Duration: {d}",
+    sum_files_ok: "Verified files: {n} ({size})", sum_files_failed: "Failed files: {n}", sum_speed: "Average speed: {speed}",
+    sum_path: "Path: {path}", sum_path_mixed: "direct and relay at different times", sum_folder: "Folder: {path}",
+    sum_mhl: "MHL: {path}", sum_no_mhl: "MHL: none (no file verified)", sum_receipt: "Receipt: {hash}",
     notify_title: "Notification", notify_end: "Notify me when a transfer ends", notify_sound: "With a sound",
     notify_end_sub: "A system notification appears when the reception or delivery is finished, or when an error occurs. On Windows, it appears with the installed app (not always with the portable version).",
     notif_received: "Reception finished", notif_received_body: "{n} file(s), {size}, verified on your disk.",
@@ -278,6 +294,14 @@ const I18N = {
 
   es: {
     ready: "Listo", demo: "Modo demo: datos simulados", about: "Acerca de",
+    sum_copy: "Copiar el resumen", sum_save: "Guardar el resumen…", sum_copied: "Resumen copiado al portapapeles.",
+    sum_copy_fail: "No se ha podido copiar el resumen: usa «Guardar el resumen…».", sum_saved: "Resumen guardado: {path}", sum_save_fail: "Resumen no guardado: {raw}",
+    sum_file_recv: "Lugus_recepcion", sum_file_send: "Lugus_entrega",
+    sum_title_recv: "Lugus Transfer {v}: resumen de la recepción", sum_title_send: "Lugus Transfer {v}: resumen de la entrega",
+    sum_content: "Contenido: {name}", sum_start: "Inicio: {date}", sum_end: "Fin: {date}", sum_duration: "Duración: {d}",
+    sum_files_ok: "Archivos verificados: {n} ({size})", sum_files_failed: "Archivos con error: {n}", sum_speed: "Velocidad media: {speed}",
+    sum_path: "Ruta: {path}", sum_path_mixed: "directa y relé según el momento", sum_folder: "Carpeta: {path}",
+    sum_mhl: "MHL: {path}", sum_no_mhl: "MHL: ninguno (ningún archivo verificado)", sum_receipt: "Acuse de recibo: {hash}",
     notify_title: "Notificación", notify_end: "Avisarme al terminar una transferencia", notify_sound: "Con sonido",
     notify_end_sub: "Aparece una notificación del sistema cuando la recepción o la entrega termina, o si hay un error. En Windows, aparece con la aplicación instalada (no siempre con la versión portable).",
     notif_received: "Recepción terminada", notif_received_body: "{n} archivo(s), {size}, verificados en tu disco.",
