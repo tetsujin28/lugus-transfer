@@ -787,8 +787,9 @@ function startProgress(total) {
   S.route = null; S.relaySince = null; S.relayNoted = false;
   S.flow = null; S.vflow = null; S.last = null; S.etaT = 0;
   S.routes = new Set(); S.startedAt = new Date();
+  S.base = null; S.baseT = null; S.avg = null;
   $("prog").classList.remove("hidden", "done");
-  progress({ done: 0, verified: 0, total, path: "unknown" });
+  progress({ done: 0, verified: 0, total, path: "unknown", initial: true });
 }
 
 // Délai avant de signaler un relais : au début d'une connexion, iroh passe
@@ -858,13 +859,25 @@ function progress(e) {
   const rate = now > t0 ? ((e.done - d0) * 1000) / (now - t0) : 0;
   const moved = pctOf(e.done, e.total), checked = pctOf(verified, e.total);
   const allMoved = e.done >= e.total;
+  // Premier avancement du moteur : le point de reprise, avant tout transfert.
+  // Ce qui passe ensuite a vraiment transité pendant cette session.
+  if (!e.initial && S.base == null) { S.base = e.done; S.baseT = now; }
+  // Transfert fini : débit moyen de la session. Pour de petits fichiers (des
+  // .ale de quelques Ko), le transfert finit avant toute mesure du débit
+  // instantané, qui resterait à « - ».
+  if (allMoved && !e.initial && S.avg == null && S.base != null) {
+    const moved = e.done - S.base;
+    S.avg = moved > 0 ? (moved * 1000) / Math.max(now - S.baseT, 1) : 0;
+    renderSpeedCap();
+  }
 
   $("pct").textContent = num(moved) + " %";
   $("amount").textContent = `${fmtBytes(e.done)} / ${fmtBytes(e.total)}`;
   $("bar").style.width = moved + "%";
   $("vbar").style.width = checked + "%";
   $("vpct").textContent = num(checked) + " %";
-  $("speed").textContent = !allMoved && rate > 0 ? fmtBytes(rate) + "/s" : "-";
+  $("speed").textContent = !allMoved && rate > 0 ? fmtBytes(rate) + "/s"
+    : allMoved && S.avg > 0 ? fmtBytes(S.avg) + "/s" : "-";
   renderEta(e, now, verified, allMoved);
   $("elapsed").textContent = fmtTime((now - S.startT) / 1000);
   $("route").textContent = pathLabel(e.path);
@@ -1385,10 +1398,15 @@ function setRateLimit(mbits) {
   Promise.resolve(api.setRateLimit(mbits)).catch(() => {});
   renderSpeedCap();
 }
+// Sous le débit : « moyenne » une fois le transfert fini, et la limite de
+// débit si elle est réglée.
 function renderSpeedCap() {
   const m = rateLimit();
-  $("speedCap").textContent = m ? t("limit_cap", { n: m }) : "";
-  $("speedCap").classList.toggle("hidden", !m);
+  const parts = [];
+  if (S.avg > 0) parts.push(t("speed_avg"));
+  if (m) parts.push(t("limit_cap", { n: m }));
+  $("speedCap").textContent = parts.join(", ");
+  $("speedCap").classList.toggle("hidden", !parts.length);
 }
 
 // Notification système de fin de session (réglable dans les Réglages). Un
