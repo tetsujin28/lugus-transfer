@@ -363,28 +363,36 @@ pub async fn run_sender(
 
     let deadline = tokio::time::Instant::now() + Duration::from_secs(DEFAULT_LINK_TTL_SECS);
     let mut commands_open = true;
+    // Connexion arrivée pendant une livraison (le destinataire qui revient
+    // après une coupure), tenue en attente sans rien lui envoyer : elle est
+    // traitée dès que la livraison en cours se termine. Une seule place.
+    let mut pending: Option<Connection> = None;
 
     loop {
-        let conn = tokio::select! {
-            accepted = beacon.accept() => match accepted? {
-                Some(conn) => conn,
-                None => bail!("l'endpoint s'est fermé"),
-            },
-            command = commands.recv(), if commands_open => {
-                match command {
-                    Some(SenderCommand::NewCode) => {
-                        access = AccessCode::generate().context("génération du code")?;
-                        limiter.reset_for_new_code();
-                        emit(Event::NewCode { code: access.to_string() });
+        let conn = if let Some(conn) = pending.take() {
+            conn
+        } else {
+            tokio::select! {
+                accepted = beacon.accept() => match accepted? {
+                    Some(conn) => conn,
+                    None => bail!("l'endpoint s'est fermé"),
+                },
+                command = commands.recv(), if commands_open => {
+                    match command {
+                        Some(SenderCommand::NewCode) => {
+                            access = AccessCode::generate().context("génération du code")?;
+                            limiter.reset_for_new_code();
+                            emit(Event::NewCode { code: access.to_string() });
+                        }
+                        None => commands_open = false,
                     }
-                    None => commands_open = false,
+                    continue;
                 }
-                continue;
-            }
-            _ = tokio::time::sleep_until(deadline) => {
-                emit(Event::Expired);
-                beacon.close().await;
-                return Ok(());
+                _ = tokio::time::sleep_until(deadline) => {
+                    emit(Event::Expired);
+                    beacon.close().await;
+                    return Ok(());
+                }
             }
         };
         emit(Event::Incoming {
@@ -402,7 +410,23 @@ pub async fn run_sender(
                 emit(Event::Authenticated {
                     path: current_path(&conn).code().to_string(),
                 });
-                match deliver(&conn, source.clone(), accepted, &emit).await {
+                // Pendant la livraison, une nouvelle connexion est acceptée et
+                // mise en attente : sinon elle resterait dans la file d'iroh
+                // et pourrait expirer avant que l'ancienne connexion, morte
+                // sans prévenir, soit déclarée perdue.
+                let delivery = deliver(&conn, source.clone(), accepted, &emit);
+                tokio::pin!(delivery);
+                let result = loop {
+                    tokio::select! {
+                        result = &mut delivery => break result,
+                        incoming = beacon.accept(), if pending.is_none() => {
+                            if let Ok(Some(next)) = incoming {
+                                pending = Some(next);
+                            }
+                        }
+                    }
+                };
+                match result {
                     Ok(()) => {
                         let _ = tokio::time::timeout(LINGER, conn.closed()).await;
                         break;

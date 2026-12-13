@@ -5,7 +5,12 @@
 //! Le destinataire est coupé en plein transfert, puis relancé avec le même
 //! lien et le même code. On vérifie : reprise au point atteint (pas depuis
 //! zéro), fichiers identiques à la source, MHL complet, accusé de réception
-//! chez l'expéditeur, aucun fichier temporaire restant.
+//! chez l'expéditeur, aucun fichier temporaire restant, et le temps mis à
+//! retrouver l'expéditeur :
+//! - arrêt (bouton Arrêter) : la connexion est fermée proprement, reprise
+//!   immédiate ;
+//! - plantage (rien n'est fermé) : l'expéditeur constate la perte au bout du
+//!   délai d'inactivité de QUIC (10 s), et accepte alors la reprise.
 //!
 //! Fichier de test à part : il tourne dans son propre processus, la limite
 //! de débit qu'il règle (pour avoir le temps de couper) ne gêne aucun autre
@@ -67,16 +72,74 @@ fn recorder(log: Arc<Mutex<Vec<Event>>>, then: impl Fn(&Event) + Send + Sync + '
     })
 }
 
-#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn cut_then_resume_delivers_every_file_verified() {
-    tokio::time::timeout(Duration::from_secs(180), scenario())
-        .await
-        .expect("le scénario complet a dépassé 3 minutes");
+/// Comment le premier essai s'arrête.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Cut {
+    /// Comme le bouton Arrêter : la tâche est annulée, la connexion fermée.
+    Stop,
+    /// Comme un plantage : tout disparaît sans rien fermer ni prévenir.
+    Crash,
 }
 
-async fn scenario() {
+// Les deux cas l'un après l'autre : ils partagent la limite de débit.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn cut_then_resume_delivers_every_file_verified() {
+    for (cut, max_search) in [(Cut::Stop, 3.0), (Cut::Crash, 15.0)] {
+        tokio::time::timeout(Duration::from_secs(180), scenario(cut, max_search))
+            .await
+            .unwrap_or_else(|_| panic!("{cut:?} : le scénario a dépassé 3 minutes"));
+    }
+}
+
+/// Premier essai, arrêté vers 30 % selon `cut`. Rend les octets reçus au
+/// moment de la coupure.
+async fn first_attempt(options: ReceiveOptions, cut: Cut) -> u64 {
+    let (cut_tx, cut_rx) = std::sync::mpsc::channel::<u64>();
+    let cut_tx = Mutex::new(Some(cut_tx));
+    let emit = recorder(Arc::new(Mutex::new(Vec::new())), move |event| {
+        if let Event::Progress { done, total, .. } = event {
+            if *done * 10 >= *total * 3 {
+                if let Some(tx) = cut_tx.lock().unwrap().take() {
+                    let _ = tx.send(*done);
+                }
+            }
+        }
+    });
+    match cut {
+        Cut::Stop => {
+            let receiver = tokio::spawn(run_receiver(options, emit, None));
+            let done = tokio::task::spawn_blocking(move || cut_rx.recv().unwrap())
+                .await
+                .unwrap();
+            assert!(!receiver.is_finished(), "le premier essai a fini trop tôt");
+            receiver.abort();
+            let _ = receiver.await;
+            done
+        }
+        Cut::Crash => {
+            // Un moteur d'exécution à lui, coupé net : aucune tâche ne peut
+            // plus rien envoyer, pas même la fermeture de la connexion.
+            tokio::task::spawn_blocking(move || {
+                let runtime = tokio::runtime::Builder::new_multi_thread()
+                    .worker_threads(2)
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let receiver = runtime.spawn(run_receiver(options, emit, None));
+                let done = cut_rx.recv().unwrap();
+                assert!(!receiver.is_finished(), "le premier essai a fini trop tôt");
+                runtime.shutdown_background();
+                done
+            })
+            .await
+            .unwrap()
+        }
+    }
+}
+
+async fn scenario(cut: Cut, max_search: f32) {
     // Source : deux originaux et une annexe ARRI de quelques Ko.
-    let source = temp("source");
+    let source = temp(&format!("source-{cut:?}"));
     let files: Vec<(&str, Vec<u8>)> = vec![
         ("A001/A001C001.mov", content(24 * MIB, 1)),
         ("A001/A001C002.mov", content(12 * MIB + 777, 2)),
@@ -88,7 +151,7 @@ async fn scenario() {
         std::fs::write(path, data).unwrap();
     }
     let total: u64 = files.iter().map(|(_, d)| d.len() as u64).sum();
-    let dest = temp("dest");
+    let dest = temp(&format!("dest-{cut:?}"));
 
     // 160 Mbit/s (20 Mo/s) : environ 2 secondes de transfert, le temps de
     // couper au milieu.
@@ -132,31 +195,25 @@ async fn scenario() {
     };
 
     // --- Premier essai, coupé vers 30 % ----------------------------------------
-    let first_log = Arc::new(Mutex::new(Vec::new()));
-    let (cut_tx, cut_rx) = oneshot::channel::<u64>();
-    let cut_tx = Mutex::new(Some(cut_tx));
-    let first_emit = recorder(first_log.clone(), move |event| {
-        if let Event::Progress { done, total, .. } = event {
-            if *done * 10 >= *total * 3 {
-                if let Some(tx) = cut_tx.lock().unwrap().take() {
-                    let _ = tx.send(*done);
-                }
-            }
-        }
-    });
-    let cut_at = tokio::select! {
-        result = run_receiver(options.clone(), first_emit, None) => {
-            panic!("le premier essai devait être coupé, il a fini : {result:?}")
-        }
-        done = cut_rx => done.unwrap(),
-    };
-    // Le futur du destinataire est abandonné : connexion coupée net.
+    let cut_at = first_attempt(options.clone(), cut).await;
     assert!(cut_at < total, "coupé à {cut_at} sur {total}");
-    tokio::time::sleep(Duration::from_millis(500)).await;
 
     // --- Reprise, même lien et même code ---------------------------------------
     let second_log = Arc::new(Mutex::new(Vec::new()));
-    let second_emit = recorder(second_log.clone(), |_| {});
+    // Temps jusqu'à la liste des fichiers : l'expéditeur répond vraiment.
+    let resumed_at = Arc::new(Mutex::new(None::<f32>));
+    let second_emit = {
+        let resumed_at = resumed_at.clone();
+        let started = std::time::Instant::now();
+        recorder(second_log.clone(), move |event| {
+            if matches!(event, Event::Manifest { .. }) {
+                resumed_at
+                    .lock()
+                    .unwrap()
+                    .get_or_insert(started.elapsed().as_secs_f32());
+            }
+        })
+    };
     run_receiver(options.clone(), second_emit, None)
         .await
         .expect("la reprise doit aboutir");
@@ -171,6 +228,18 @@ async fn scenario() {
 
     // --- Vérifications ----------------------------------------------------------
     let second = second_log.lock().unwrap().clone();
+
+    // L'expéditeur répond à temps : il n'est pas resté bloqué sur l'ancienne
+    // connexion.
+    let search = resumed_at
+        .lock()
+        .unwrap()
+        .expect("liste des fichiers reçue pendant la reprise");
+    eprintln!("{cut:?} : l'expéditeur a répondu en {search:.1} s");
+    assert!(
+        search <= max_search,
+        "{cut:?} : l'expéditeur a répondu en {search:.1} s (au plus {max_search} s attendues)"
+    );
 
     // Reprise au point atteint : le premier avancement de la reprise n'est
     // pas zéro.

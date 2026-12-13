@@ -100,10 +100,18 @@ pub const STREAM_WINDOW: u32 = 16 * 1024 * 1024;
 /// illimitée).
 pub const CONNECTION_WINDOW: u32 = 64 * 1024 * 1024;
 
+/// Délai au bout duquel une connexion muette est déclarée perdue, en
+/// millisecondes. iroh envoie un battement toutes les 5 s : une machine
+/// partie sans prévenir (plantage, coupure réseau) est détectée en 10 s, au
+/// lieu de 30 s par défaut. Pendant ce délai, l'émetteur reste occupé avec
+/// l'ancienne connexion et ne peut pas accepter la reprise.
+pub const IDLE_TIMEOUT_MS: u32 = 10_000;
+
 /// Réglages QUIC de Lugus. Mesurés avec `examples/bench_quic.rs` (aller-retour
 /// simulé de 30, 80 et 150 ms) : voir `docs/ROADMAP.md`.
 pub fn transport_config() -> QuicTransportConfig {
     QuicTransportConfig::builder()
+        .max_idle_timeout(Some(VarInt::from_u32(IDLE_TIMEOUT_MS).into()))
         .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
         .receive_window(VarInt::from_u32(CONNECTION_WINDOW))
         .send_window(u64::from(CONNECTION_WINDOW))
@@ -294,6 +302,22 @@ impl Beacon {
     /// Ferme proprement l'endpoint et ses connexions.
     pub async fn close(self) {
         self.endpoint.close().await;
+    }
+}
+
+/// Session abandonnée sans `close` (bouton Arrêter, tâche annulée) : on ferme
+/// quand même proprement, pour que l'autre machine le sache tout de suite et
+/// n'attende pas le délai d'inactivité. Sans cela, l'émetteur resterait
+/// occupé avec la connexion morte et refuserait la reprise pendant ce délai.
+impl Drop for Beacon {
+    fn drop(&mut self) {
+        if self.endpoint.is_closed() {
+            return;
+        }
+        if let Ok(runtime) = tokio::runtime::Handle::try_current() {
+            let endpoint = self.endpoint.clone();
+            runtime.spawn(async move { endpoint.close().await });
+        }
     }
 }
 
