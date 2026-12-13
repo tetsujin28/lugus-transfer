@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use anyhow::{anyhow, Result};
 use iroh::address_lookup::{AddrFilter, AddressLookup};
-use iroh::endpoint::presets;
+use iroh::endpoint::{presets, QuicTransportConfig, VarInt};
 pub use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, PublicKey, RelayMode, SecretKey, TransportAddr};
 use iroh_mainline_address_lookup::DhtAddressLookup;
@@ -87,6 +87,29 @@ impl fmt::Display for PathKind {
     }
 }
 
+/// Fenêtre de réception d'un flux (un fichier) : ce que l'émetteur peut avoir
+/// en route sur ce flux avant d'attendre le destinataire. Le débit d'un fichier
+/// plafonne à fenêtre ÷ aller-retour : avec la valeur par défaut d'iroh
+/// (1,25 Mo), 35 Mo/s à 30 ms et 7,7 Mo/s à 150 ms (mesuré). 16 Mio couvrent
+/// 1 Gbit/s jusqu'à environ 130 ms d'aller-retour.
+pub const STREAM_WINDOW: u32 = 16 * 1024 * 1024;
+
+/// Fenêtre de toute la connexion, et tampon d'envoi : 4 fichiers en parallèle
+/// avec leur fenêtre pleine. Borne aussi la mémoire face à un pair qui
+/// ouvrirait beaucoup de flux (par défaut, la fenêtre de connexion est
+/// illimitée).
+pub const CONNECTION_WINDOW: u32 = 64 * 1024 * 1024;
+
+/// Réglages QUIC de Lugus. Mesurés avec `examples/bench_quic.rs` (aller-retour
+/// simulé de 30, 80 et 150 ms) : voir `docs/ROADMAP.md`.
+pub fn transport_config() -> QuicTransportConfig {
+    QuicTransportConfig::builder()
+        .stream_receive_window(VarInt::from_u32(STREAM_WINDOW))
+        .receive_window(VarInt::from_u32(CONNECTION_WINDOW))
+        .send_window(u64::from(CONNECTION_WINDOW))
+        .build()
+}
+
 /// Endpoint Lugus : une clé éphémère, un socket QUIC, la découverte par la DHT.
 pub struct Beacon {
     endpoint: Endpoint,
@@ -110,6 +133,7 @@ impl Beacon {
             .secret_key(secret_key)
             .alpns(vec![ALPN.to_vec()])
             .relay_mode(RelayMode::Default)
+            .transport_config(transport_config())
             .address_lookup(dht)
             .bind()
             .await

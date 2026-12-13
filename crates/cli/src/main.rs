@@ -16,6 +16,7 @@ use lugus_transfer::power::EndAction;
 use lugus_transfer::session::{
     run_receiver, run_sender, Emit, Event, FailedEntry, ReceiveOptions, SendOptions, SenderCommand,
 };
+use lugus_transfer::throttle::{mbits_to_bytes, THROTTLE};
 use lugus_transfer::{SourceSpec, DEFAULT_PARALLEL_FILES};
 use tokio::sync::mpsc;
 
@@ -41,6 +42,9 @@ enum Command {
         /// Après la livraison : rien, veille ou extinction
         #[arg(long, default_value = "rien")]
         apres: EndAction,
+        /// Limite de débit en Mbit/s (0 : aucune)
+        #[arg(long, default_value_t = 0)]
+        limit: u64,
     },
     /// Reçoit à partir d'un lien et d'un code.
     Receive {
@@ -61,6 +65,9 @@ enum Command {
         /// Après la réception : rien, veille ou extinction
         #[arg(long, default_value = "rien")]
         apres: EndAction,
+        /// Limite de débit en Mbit/s (0 : aucune)
+        #[arg(long, default_value_t = 0)]
+        limit: u64,
     },
     /// Génère un code d'exemple, ou vérifie un code donné (sans réseau).
     Code {
@@ -69,11 +76,24 @@ enum Command {
     },
 }
 
+/// Applique la limite de débit demandée (en Mbit/s, 0 : aucune).
+fn set_limit(mbits: u64) {
+    THROTTLE.set_rate(mbits_to_bytes(mbits));
+    if mbits > 0 {
+        eprintln!("Débit limité à {mbits} Mbit/s.");
+    }
+}
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let cli = Cli::parse();
     match cli.command {
-        Command::Send { paths, apres } => {
+        Command::Send {
+            paths,
+            apres,
+            limit,
+        } => {
+            set_limit(limit);
             warn_if_wordlist_is_small();
             let (commands, receiver) = mpsc::unbounded_channel();
             let emit = printer(Some(commands));
@@ -97,7 +117,9 @@ async fn main() -> Result<()> {
             parallel,
             depart,
             apres,
+            limit,
         } => {
+            set_limit(limit);
             let code = match code {
                 Some(code) => code,
                 None => prompt("Code : ")?,

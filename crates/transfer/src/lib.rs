@@ -30,6 +30,7 @@
 
 pub mod power;
 pub mod session;
+pub mod throttle;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -47,7 +48,6 @@ use lugus_noctiluca::{
 };
 use lugus_store::incoming::{hash_file, Incoming, Opened, Verified};
 use lugus_store::SourcePart;
-use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::task::{spawn_blocking, JoinSet};
 
 /// Nombre de fichiers reçus en parallèle par défaut.
@@ -281,7 +281,7 @@ async fn serve_file(
     }
 
     let path = source.path_of(entry);
-    let Ok(mut reader) = tokio::fs::File::open(&path).await else {
+    let Ok(reader) = tokio::fs::File::open(&path).await else {
         return refuse(&mut send, ProtocolError::FileUnavailable).await;
     };
     // Même taille et même date que dans le manifeste : sinon le fichier a
@@ -312,35 +312,43 @@ async fn serve_file(
 
     // Le hash complet couvre tout le fichier : on repart du dernier état
     // mémorisé avant `offset` (ou du début), et seuls les blocs à partir de
-    // `offset` sont envoyés.
-    let (start, mut full) = source.memo(index).start_for(offset);
-    if start > 0 && reader.seek(std::io::SeekFrom::Start(start)).await.is_err() {
-        return refuse(&mut send, ProtocolError::FileUnavailable).await;
+    // `offset` sont envoyés. Lecture et hash se font dans un fil à part, en
+    // avance sur l'envoi : le disque, le processeur et le réseau travaillent
+    // en même temps, et les fils réseau ne sont pas bloqués par le hash.
+    let (start, full) = source.memo(index).start_for(offset);
+    let file = reader.into_std().await;
+    let (blocks_tx, mut blocks) = tokio::sync::mpsc::channel(READ_AHEAD);
+    let reading = {
+        let source = source.clone();
+        let size = entry.size;
+        tokio::task::spawn_blocking(move || {
+            read_blocks(file, &source, index, start, offset, size, full, &blocks_tx)
+        })
+    };
+    while let Some(ReadBlock {
+        position,
+        data,
+        hash,
+    }) = blocks.recv().await
+    {
+        let len = data.len();
+        let header = Message::Block {
+            offset: position,
+            len: len as u32,
+            hash,
+        };
+        send_msg(&mut send, &header).await?;
+        send.write_all(&data).await.map_err(net_err)?;
+        sent.fetch_add(len as u64, Ordering::Relaxed);
+        // Limite de débit de cette machine (Réglages).
+        throttle::THROTTLE.pace(len as u64).await;
     }
-    let mut buffer = vec![0u8; BLOCK_SIZE as usize];
-    let mut position = start;
-    while position < entry.size {
-        let len = BLOCK_SIZE.min(entry.size - position) as usize;
-        if reader.read_exact(&mut buffer[..len]).await.is_err() {
-            return refuse(&mut send, ProtocolError::SourceChanged).await;
-        }
-        let block = &buffer[..len];
-        full.update(block);
-        source.memo(index).note(position + len as u64, &full);
-        if position >= offset {
-            let header = Message::Block {
-                offset: position,
-                len: len as u32,
-                hash: *blake3::hash(block).as_bytes(),
-            };
-            send_msg(&mut send, &header).await?;
-            send.write_all(block).await.map_err(net_err)?;
-            sent.fetch_add(len as u64, Ordering::Relaxed);
-        }
-        position += len as u64;
-    }
-
-    let full_hash = *full.finalize().as_bytes();
+    let full_hash = match reading.await? {
+        Ok(full_hash) => full_hash,
+        Err(ReadEnd::Seek) => return refuse(&mut send, ProtocolError::FileUnavailable).await,
+        Err(ReadEnd::Read) => return refuse(&mut send, ProtocolError::SourceChanged).await,
+        Err(ReadEnd::Stopped) => bail!("{} : lecture interrompue", entry.path),
+    };
     source.memo(index).finish(full_hash);
     let done = Message::FileDone {
         full_hash: Some(full_hash),
@@ -348,6 +356,78 @@ async fn serve_file(
     send_msg(&mut send, &done).await?;
     send.finish().map_err(net_err)?;
     Ok(())
+}
+
+/// Blocs lus d'avance par le fil de lecture : 2, soit 8 Mio par fichier.
+const READ_AHEAD: usize = 2;
+
+/// Un bloc lu, prêt à partir, avec son hash.
+struct ReadBlock {
+    position: u64,
+    data: Vec<u8>,
+    hash: Hash,
+}
+
+/// Pourquoi la lecture s'est arrêtée avant la fin.
+#[derive(Debug, PartialEq, Eq)]
+enum ReadEnd {
+    /// Impossible de se placer au point de reprise.
+    Seek,
+    /// Lecture impossible : le fichier a changé ou n'est plus lisible.
+    Read,
+    /// Plus personne pour envoyer les blocs (connexion fermée).
+    Stopped,
+}
+
+/// Lit `file` de `start` à `size` par blocs, met à jour le hash complet
+/// (`full`, état après `start` octets) et ses points de reprise, et passe à
+/// `out` les blocs à partir de `offset`, avec leur hash. Rend le hash complet.
+#[allow(clippy::too_many_arguments)]
+fn read_blocks(
+    mut file: std::fs::File,
+    source: &Source,
+    index: usize,
+    start: u64,
+    offset: u64,
+    size: u64,
+    mut full: blake3::Hasher,
+    out: &tokio::sync::mpsc::Sender<ReadBlock>,
+) -> std::result::Result<Hash, ReadEnd> {
+    use std::io::{Read, Seek, SeekFrom};
+
+    if start > 0 {
+        file.seek(SeekFrom::Start(start))
+            .map_err(|_| ReadEnd::Seek)?;
+    }
+    // Tampon réutilisé pour la partie seulement hachée (avant `offset`).
+    let mut scratch = Vec::new();
+    let mut position = start;
+    while position < size {
+        let len = BLOCK_SIZE.min(size - position) as usize;
+        let sending = position >= offset;
+        let mut data = if sending {
+            vec![0u8; len]
+        } else {
+            scratch.resize(len, 0);
+            std::mem::take(&mut scratch)
+        };
+        file.read_exact(&mut data).map_err(|_| ReadEnd::Read)?;
+        full.update(&data);
+        source.memo(index).note(position + len as u64, &full);
+        if sending {
+            let hash = *blake3::hash(&data).as_bytes();
+            out.blocking_send(ReadBlock {
+                position,
+                data,
+                hash,
+            })
+            .map_err(|_| ReadEnd::Stopped)?;
+        } else {
+            scratch = data;
+        }
+        position += len as u64;
+    }
+    Ok(*full.finalize().as_bytes())
 }
 
 async fn refuse(send: &mut SendStream, error: ProtocolError) -> Result<()> {
@@ -770,6 +850,9 @@ async fn fetch_file(
                         result.with_context(|| format!("écriture de {}", entry.path))?;
                         received.fetch_add(u64::from(len), Ordering::Relaxed);
                         counted += u64::from(len);
+                        // Limite de débit de cette machine (Réglages) : lire
+                        // moins vite fait ralentir l'émetteur.
+                        throttle::THROTTLE.pace(u64::from(len)).await;
                     }
                     Message::FileDone { full_hash } => {
                         let reread = verified.clone();
@@ -991,6 +1074,104 @@ mod tests {
         received.store(100, Ordering::Relaxed);
         settle(&received, 40, 30);
         assert_eq!(received.load(Ordering::Relaxed), 110);
+    }
+
+    /// Dossier temporaire avec un fichier de `len` octets ; rend la source.
+    fn source_with_file(name: &str, len: usize) -> (PathBuf, Vec<u8>, Source) {
+        let dir = std::env::temp_dir().join(format!("lugus-read-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let data: Vec<u8> = (0..len).map(|i| (i * 7 % 253) as u8).collect();
+        std::fs::write(dir.join("clip.mov"), &data).unwrap();
+        let source = Source::new(&dir).unwrap();
+        (dir, data, source)
+    }
+
+    /// Lit tous les blocs que `read_blocks` envoie, dans un runtime de test.
+    fn read_all(
+        source: &Source,
+        dir: &Path,
+        start: u64,
+        offset: u64,
+        full: blake3::Hasher,
+    ) -> (Vec<(u64, usize, Hash)>, std::result::Result<Hash, ReadEnd>) {
+        let file = std::fs::File::open(dir.join("clip.mov")).unwrap();
+        let size = source.manifest.files[0].size;
+        let (tx, mut rx) = tokio::sync::mpsc::channel(READ_AHEAD);
+        std::thread::scope(|scope| {
+            // `tx` part avec le fil de lecture : fermé à sa fin, comme dans
+            // `serve_file`, ce qui termine la réception ci-dessous.
+            let reader =
+                scope.spawn(move || read_blocks(file, source, 0, start, offset, size, full, &tx));
+            let mut got = Vec::new();
+            while let Some(block) = rx.blocking_recv() {
+                got.push((block.position, block.data.len(), block.hash));
+                if got.len() > 100 {
+                    break;
+                }
+            }
+            (got, reader.join().unwrap())
+        })
+    }
+
+    #[test]
+    fn source_blocks_are_read_ahead_with_their_hashes() {
+        let len = 3 * BLOCK_SIZE as usize + 1000;
+        let (dir, data, source) = source_with_file("complet", len);
+        let (blocks, full) = read_all(&source, &dir, 0, 0, blake3::Hasher::new());
+        assert_eq!(full, Ok(*blake3::hash(&data).as_bytes()));
+        assert_eq!(blocks.len(), 4);
+        for (position, n, hash) in &blocks {
+            let p = *position as usize;
+            assert_eq!(*hash, *blake3::hash(&data[p..p + n]).as_bytes());
+        }
+        assert_eq!(
+            blocks[3],
+            (
+                3 * BLOCK_SIZE,
+                1000,
+                *blake3::hash(&data[3 * BLOCK_SIZE as usize..]).as_bytes()
+            )
+        );
+
+        // Reprise au 3e bloc : seuls les blocs à partir de là partent, le hash
+        // complet reste celui de tout le fichier.
+        let (blocks, full) = read_all(&source, &dir, 0, 2 * BLOCK_SIZE, blake3::Hasher::new());
+        assert_eq!(full, Ok(*blake3::hash(&data).as_bytes()));
+        assert_eq!(
+            blocks.iter().map(|b| b.0).collect::<Vec<_>>(),
+            [2 * BLOCK_SIZE, 3 * BLOCK_SIZE]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn source_read_resumes_from_a_remembered_state() {
+        let len = 3 * BLOCK_SIZE as usize;
+        let (dir, data, source) = source_with_file("reprise", len);
+        // État du hash après 2 blocs, comme mémorisé par une lecture passée.
+        let mut state = blake3::Hasher::new();
+        state.update(&data[..2 * BLOCK_SIZE as usize]);
+        let (blocks, full) = read_all(&source, &dir, 2 * BLOCK_SIZE, 2 * BLOCK_SIZE, state);
+        assert_eq!(full, Ok(*blake3::hash(&data).as_bytes()));
+        assert_eq!(
+            blocks.iter().map(|b| b.0).collect::<Vec<_>>(),
+            [2 * BLOCK_SIZE]
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn source_read_stops_when_nobody_sends() {
+        let len = 4 * BLOCK_SIZE as usize;
+        let (dir, _, source) = source_with_file("arret", len);
+        let file = std::fs::File::open(dir.join("clip.mov")).unwrap();
+        let (tx, rx) = tokio::sync::mpsc::channel(READ_AHEAD);
+        drop(rx); // connexion fermée
+        let size = source.manifest.files[0].size;
+        let result = read_blocks(file, &source, 0, 0, 0, size, blake3::Hasher::new(), &tx);
+        assert_eq!(result, Err(ReadEnd::Stopped));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
