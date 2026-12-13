@@ -120,6 +120,7 @@ function tauriBackend() {
     cancel: () => invoke("cancel"),
     open: (path) => invoke("open_path", { path }),
     reveal: (path) => invoke("reveal_path", { path }),
+    notify: (title, body, sound) => invoke("notify_end", { title, body, sound }),
     openReleases: (url) => invoke("open_release_page", { url }),
     onEvent: (cb) => listen("lugus", (e) => cb(e.payload)),
     onDrop: (cb) => {
@@ -272,6 +273,7 @@ function demoBackend() {
     cancel: async () => stopAll(),
     open: async () => log(t("demo_open"), "dim"),
     reveal: async () => log(t("demo_reveal"), "dim"),
+    notify: async (title, body) => log(`[notification] ${title} : ${body}`, "dim"),
     openReleases: async () => log(t("demo_open"), "dim"),
     onEvent: (cb) => (handler = cb),
     onDrop: () => {},
@@ -956,9 +958,11 @@ function onEvent(e) {
           t("banner_delivered_partial_sub", { n: e.files, size: fmtBytes(e.bytes), path: pathLabel(e.path), f: e.failed.length }),
           e.failed, t("fail_hint_send"));
         logFailed(e.failed);
+        notifyEnd(t("notif_delivered_partial"), t("notif_delivered_partial_body", { n: e.files, f: e.failed.length }));
       } else {
         phase("ph_delivered", null, null, "ok");
         finish(true, t("banner_delivered"), t("banner_delivered_sub", { n: e.files, size: fmtBytes(e.bytes), path: pathLabel(e.path) }));
+        notifyEnd(t("notif_delivered"), t("notif_delivered_body", { n: e.files, size: fmtBytes(e.bytes) }));
       }
       log(t("ev_receipt", { hash: e.receipt.slice(0, 16) }), "dim");
       break;
@@ -1030,9 +1034,11 @@ function onEvent(e) {
           t("banner_received_partial_sub", { n: e.files, size: fmtBytes(e.bytes), d: fmtTime(e.seconds), path: pathLabel(e.path), f: e.failed.length }),
           e.failed, t(e.mhl ? "fail_hint_recv" : "fail_hint_recv_none"), buttons);
         logFailed(e.failed);
+        notifyEnd(t("notif_received_partial"), t("notif_received_partial_body", { n: e.files, f: e.failed.length }));
       } else {
         phase("ph_received", null, null, "ok");
         finish(true, t("banner_received"), t("banner_received_sub", { n: e.files, size: fmtBytes(e.bytes), d: fmtTime(e.seconds), path: pathLabel(e.path) }), buttons);
+        notifyEnd(t("notif_received"), t("notif_received_body", { n: e.files, size: fmtBytes(e.bytes) }));
       }
       $("openFolder").onclick = () => api.open(S.result.folder);
       if (e.mhl) { $("showMhl").onclick = () => api.reveal(S.result.mhl); log(t("ev_mhl", { path: e.mhl }), "dim"); }
@@ -1047,6 +1053,7 @@ function onEvent(e) {
       if (!S.running) { log(err.text, "err"); if (err.known) log(err.raw, "dim"); break; }
       phase("ph_error", null, { raw: err.text }, "bad");
       finish(false, t("banner_error"), err.text);
+      notifyEnd(t("notif_error"), err.text);
       log(err.text, "err");
       if (err.known) log(err.raw, "dim");
       break;
@@ -1186,16 +1193,33 @@ function renderVersion() {
 function settingsBox() {
   return () => {
     const on = store.get("updateCheck", true);
+    const notify = store.get("notifyEnd", true);
+    const sound = store.get("notifySound", true);
     $("modalBox").innerHTML = `
       <h2>${esc(t("settings"))}</h2>
+      <h4>${esc(t("notify_title"))}</h4>
+      <label class="opt"><input type="checkbox" id="optNotify"${notify ? " checked" : ""}>
+        <span>${esc(t("notify_end"))}</span></label>
+      <label class="opt"><input type="checkbox" id="optSound"${sound ? " checked" : ""}${notify ? "" : " disabled"}>
+        <span>${esc(t("notify_sound"))}</span></label>
+      <p>${esc(t("notify_end_sub"))}</p>
       <h4>${esc(t("updates_title"))}</h4>
       <label class="opt"><input type="checkbox" id="optUpdate"${on ? " checked" : ""}>
         <span>${esc(t("update_check"))}</span></label>
       <p>${esc(t("update_check_sub"))}</p>
       <div class="acts"><button class="go" id="modalOk">${esc(t("close"))}</button></div>`;
+    $("optNotify").onchange = () => { store.set("notifyEnd", $("optNotify").checked); $("optSound").disabled = !$("optNotify").checked; };
+    $("optSound").onchange = () => store.set("notifySound", $("optSound").checked);
     $("optUpdate").onchange = () => { store.set("updateCheck", $("optUpdate").checked); checkUpdate(); };
     $("modalOk").onclick = closeModal;
   };
+}
+
+// Notification système de fin de session (réglable dans les Réglages). Un
+// échec d'affichage n'est pas grave : le résultat est déjà dans la fenêtre.
+function notifyEnd(title, body) {
+  if (!store.get("notifyEnd", true)) return;
+  Promise.resolve(api.notify(title, body, store.get("notifySound", true))).catch(() => {});
 }
 
 // ------------------------------------------------------------------ Démarrage

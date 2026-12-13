@@ -17,6 +17,7 @@ use lugus_transfer::session::{
 };
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 use tokio::sync::mpsc;
 
@@ -330,9 +331,30 @@ fn reveal_path(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Son par défaut du système pour les notifications : sans nom de son, une
+/// notification Windows est muette et une notification macOS aussi.
+#[cfg(target_os = "macos")]
+const DEFAULT_SOUND: &str = "NSUserNotificationDefaultSoundName";
+#[cfg(not(target_os = "macos"))]
+const DEFAULT_SOUND: &str = "Default";
+
+/// Notification système de fin de session, avec ou sans le son par défaut.
+/// Sous Windows, Windows rattache la notification à l'identifiant de
+/// l'application, enregistré par l'installateur : avec la version portable,
+/// elle peut ne pas s'afficher.
+#[tauri::command]
+fn notify_end(app: AppHandle, title: String, body: String, sound: bool) -> Result<(), String> {
+    let mut notification = app.notification().builder().title(title).body(body);
+    if sound {
+        notification = notification.sound(DEFAULT_SOUND);
+    }
+    notification.show().map_err(|e| e.to_string())
+}
+
 fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_opener::init())
         .manage(AppState::default())
         .invoke_handler(tauri::generate_handler![
@@ -348,7 +370,8 @@ fn main() {
             cancel,
             open_path,
             open_release_page,
-            reveal_path
+            reveal_path,
+            notify_end
         ])
         .run(tauri::generate_context!())
         .expect("Lugus Transfer n'a pas pu démarrer");
