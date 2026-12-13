@@ -152,7 +152,7 @@ pub async fn serve(
                 break result.map_err(|e| anyhow!("lecture de l'accusé interrompue : {e}"))??;
             }
             stream = conn.accept_bi() => {
-                let (send, recv) = stream.map_err(net_err).context("connexion perdue")?;
+                let (send, recv) = stream.map_err(lugus_noctiluca::lost)?;
                 let source = source.clone();
                 let sent = sent.clone();
                 files.spawn(async move {

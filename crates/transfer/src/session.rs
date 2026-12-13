@@ -13,6 +13,7 @@
 //! Les deux gardent la machine éveillée pendant toute la session et peuvent la
 //! mettre en veille ou l'éteindre à la fin.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Arc;
@@ -21,8 +22,9 @@ use std::time::{Duration, Instant};
 use anyhow::{bail, Context, Result};
 use lugus_auth::{Handshake, Side, EXPORTER_LABEL};
 use lugus_core::code::AccessCode;
+use lugus_core::error::{Coded, ErrorCode};
 use lugus_core::limiter::{AttemptLimiter, Verdict};
-use lugus_core::link::LugusLink;
+use lugus_core::link::{LinkError, LugusLink};
 use lugus_core::protocol::{
     FailReason, FailedFile, FileKind, Manifest, Message, ProtocolError, Selection,
 };
@@ -109,6 +111,8 @@ pub enum Event {
     /// Transfert coupé : le lien reste valable, en attente d'une reprise.
     Interrupted {
         message: String,
+        code: Option<ErrorCode>,
+        params: BTreeMap<String, String>,
     },
     /// Accusé de réception authentique reçu. `files` et `bytes` : ce qui a
     /// été reçu et vérifié ; `failed` : les fichiers choisis qui n'ont pas pu
@@ -205,8 +209,13 @@ pub enum Event {
     EndAction {
         action: EndAction,
     },
+    /// Erreur. `message` : texte français complet, pour le journal et la
+    /// ligne de commande ; `code` et `params` : pour la traduction par
+    /// l'interface (absents pour les erreurs sans code).
     Error {
         message: String,
+        code: Option<ErrorCode>,
+        params: BTreeMap<String, String>,
     },
 }
 
@@ -300,7 +309,11 @@ pub async fn run_sender(
         .await?
         .with_context(|| format!("lecture de {first} impossible"))?;
     if source.manifest().files.is_empty() {
-        bail!("aucun fichier à envoyer dans {first}");
+        return Err(Coded::new(
+            ErrorCode::NothingToSend,
+            format!("aucun fichier à envoyer dans {first}"),
+        )
+        .into());
     }
     let source = Arc::new(source);
     let _awake = Awake::hold("Lugus Transfer : envoi en cours");
@@ -383,9 +396,18 @@ pub async fn run_sender(
                         break;
                     }
                     Err(err) => {
-                        emit(Event::Interrupted {
-                            message: format!("{err:#}"),
-                        });
+                        if let Event::Error {
+                            message,
+                            code,
+                            params,
+                        } = error_event(&err)
+                        {
+                            emit(Event::Interrupted {
+                                message,
+                                code,
+                                params,
+                            });
+                        }
                         continue;
                     }
                 }
@@ -645,11 +667,16 @@ pub async fn run_receiver(
     choices: Option<Choices>,
 ) -> Result<()> {
     // Tout est vérifié en local avant d'attendre ou de contacter l'émetteur.
-    let link: LugusLink = options.link.trim().parse().context("lien invalide")?;
-    let access: AccessCode = options
-        .code
-        .parse()
-        .context("code invalide (vérifié en local, aucun essai consommé)")?;
+    let link: LugusLink = options.link.trim().parse().map_err(|err| match err {
+        LinkError::UnsupportedVersion(_) => {
+            Coded::new(ErrorCode::Version, format!("lien invalide : {err}"))
+        }
+        _ => Coded::new(ErrorCode::LinkInvalid, format!("lien invalide : {err}")),
+    })?;
+    let access: AccessCode = options.code.parse().context(Coded::new(
+        ErrorCode::CodeInvalid,
+        "code invalide (vérifié en local, aucun essai consommé)",
+    ))?;
     let start_delay = match &options.start_at {
         Some(hhmm) if !hhmm.trim().is_empty() => Some((
             hhmm.trim().to_string(),
@@ -683,7 +710,11 @@ pub async fn run_receiver(
             .await?
     };
     if remote_key(&conn) != *link.key() {
-        bail!("la machine jointe n'est pas celle du lien");
+        return Err(Coded::new(
+            ErrorCode::WrongMachine,
+            "la machine jointe n'est pas celle du lien",
+        )
+        .into());
     }
     emit(Event::Found {
         seconds: started.elapsed().as_secs_f32(),
@@ -709,7 +740,7 @@ pub async fn run_receiver(
 
     let session = match recv_msg(&mut recv, HANDSHAKE_MAX_LEN).await? {
         Message::Pake { payload } => handshake.finish(&payload)?,
-        Message::Error(error) => bail!(describe(&error)),
+        Message::Error(error) => return Err(refusal(&error).into()),
         other => bail!("réponse inattendue : {other:?}"),
     };
     send_msg(
@@ -722,8 +753,14 @@ pub async fn run_receiver(
 
     match recv_msg(&mut recv, HANDSHAKE_MAX_LEN).await? {
         Message::Confirm { tag } if session.verify_peer(&tag) => {}
-        Message::Confirm { .. } => bail!("l'émetteur n'a pas prouvé qu'il connaît le code"),
-        Message::Error(error) => bail!(describe(&error)),
+        Message::Confirm { .. } => {
+            return Err(Coded::new(
+                ErrorCode::SenderProof,
+                "l'émetteur n'a pas prouvé qu'il connaît le code",
+            )
+            .into())
+        }
+        Message::Error(error) => return Err(refusal(&error).into()),
         other => bail!("réponse inattendue : {other:?}"),
     }
 
@@ -808,11 +845,15 @@ pub async fn run_receiver(
     if let Some(free) = free_space(&options.dest).await {
         if lacks_space(needed, free) {
             let wanted = needed.saturating_add(SPACE_MARGIN);
-            bail!(
+            let message = format!(
                 "espace insuffisant à destination : {} nécessaires, {} libres ({wanted} / {free} octets)",
                 french_size(wanted),
                 french_size(free)
             );
+            return Err(Coded::new(ErrorCode::NoSpace, message)
+                .with("need", wanted)
+                .with("free", free)
+                .into());
         }
     }
     send_msg(&mut send, &Message::Select(selection)).await?;
@@ -1047,7 +1088,7 @@ fn clean_choice(mut picked: Vec<u32>, count: usize) -> Result<Vec<u32>> {
     picked.sort_unstable();
     picked.dedup();
     if picked.is_empty() {
-        bail!("aucun fichier choisi");
+        return Err(Coded::new(ErrorCode::NothingChosen, "aucun fichier choisi").into());
     }
     if picked.iter().any(|&i| i as usize >= count) {
         bail!("choix de fichiers invalide");
@@ -1064,6 +1105,42 @@ fn manifest_event(manifest: &Manifest) -> Event {
         originals: count(FileKind::Original),
         proxies: count(FileKind::Proxy),
         sidecars: count(FileKind::Sidecar),
+    }
+}
+
+/// Erreur codée pour un refus de l'émetteur, avec son message français.
+pub fn refusal(error: &ProtocolError) -> Coded {
+    let message = describe(error);
+    match *error {
+        ProtocolError::WrongCode { remaining: 0 } => Coded::new(ErrorCode::CodeNoneLeft, message),
+        ProtocolError::WrongCode { remaining } => {
+            Coded::new(ErrorCode::CodeLeft, message).with("n", remaining)
+        }
+        ProtocolError::TooSoon { wait_secs } => {
+            Coded::new(ErrorCode::TooSoon, message).with("s", wait_secs)
+        }
+        ProtocolError::CodeLocked => Coded::new(ErrorCode::Locked, message),
+        ProtocolError::UnsupportedVersion { supported } => {
+            Coded::new(ErrorCode::Version, message).with("version", supported)
+        }
+        ProtocolError::LinkExpired => Coded::new(ErrorCode::Expired, message),
+        ProtocolError::Busy => Coded::new(ErrorCode::Busy, message),
+        ProtocolError::BadMessage => Coded::new(ErrorCode::BadMessage, message),
+        ProtocolError::SourceChanged => Coded::new(ErrorCode::SourceChanged, message),
+        ProtocolError::FileUnavailable => Coded::new(ErrorCode::FileUnavailable, message),
+    }
+}
+
+/// Événement d'erreur pour l'interface : le message complet (avec ses
+/// causes), et le code et les paramètres de la première erreur codée trouvée.
+pub fn error_event(error: &anyhow::Error) -> Event {
+    let coded = error
+        .downcast_ref::<Coded>()
+        .or_else(|| error.chain().find_map(lugus_core::error::as_coded));
+    Event::Error {
+        message: format!("{error:#}"),
+        code: coded.map(|c| c.code),
+        params: coded.map(|c| c.params.clone()).unwrap_or_default(),
     }
 }
 
@@ -1161,6 +1238,8 @@ fn finish_with(action: EndAction, emit: &Emit) {
     if let Err(err) = power::perform(action) {
         emit(Event::Error {
             message: format!("action de fin impossible : {err}"),
+            code: None,
+            params: BTreeMap::new(),
         });
     }
 }
@@ -1168,6 +1247,90 @@ fn finish_with(action: EndAction, emit: &Emit) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn code_of(event: Event) -> (Option<ErrorCode>, BTreeMap<String, String>, String) {
+        match event {
+            Event::Error {
+                code,
+                params,
+                message,
+            } => (code, params, message),
+            other => panic!("erreur attendue, reçu {other:?}"),
+        }
+    }
+
+    #[test]
+    fn coded_errors_are_found_behind_contexts() {
+        // Code en cause première, sous un contexte sans code.
+        let err = anyhow::Error::from(refusal(&ProtocolError::WrongCode { remaining: 2 }))
+            .context("poignée de main");
+        let (code, params, message) = code_of(error_event(&err));
+        assert_eq!(code, Some(ErrorCode::CodeLeft));
+        assert_eq!(params.get("n").map(String::as_str), Some("2"));
+        assert!(message.starts_with("poignée de main: code incorrect, 2 essai"));
+
+        // Code en contexte, au-dessus d'une erreur réseau sans code.
+        let err = anyhow::anyhow!("délai dépassé")
+            .context(Coded::new(ErrorCode::NotFound, "émetteur introuvable"));
+        assert_eq!(code_of(error_event(&err)).0, Some(ErrorCode::NotFound));
+
+        // Code rangé dans une erreur disque, sous un contexte.
+        let io = Coded::new(ErrorCode::Hash, "bloc altéré")
+            .with("path", "A001/clip.mov")
+            .into_io(std::io::ErrorKind::InvalidData);
+        let err = anyhow::Error::from(io).context("écriture de A001/clip.mov");
+        let (code, params, _) = code_of(error_event(&err));
+        assert_eq!(code, Some(ErrorCode::Hash));
+        assert_eq!(
+            params.get("path").map(String::as_str),
+            Some("A001/clip.mov")
+        );
+
+        // Rien de codé : seulement le message.
+        let (code, params, message) = code_of(error_event(&anyhow::anyhow!("autre chose")));
+        assert_eq!(
+            (code, params.is_empty(), message.as_str()),
+            (None, true, "autre chose")
+        );
+    }
+
+    #[test]
+    fn every_refusal_has_a_code() {
+        let cases = [
+            (
+                ProtocolError::WrongCode { remaining: 0 },
+                ErrorCode::CodeNoneLeft,
+            ),
+            (
+                ProtocolError::WrongCode { remaining: 1 },
+                ErrorCode::CodeLeft,
+            ),
+            (ProtocolError::TooSoon { wait_secs: 30 }, ErrorCode::TooSoon),
+            (ProtocolError::CodeLocked, ErrorCode::Locked),
+            (
+                ProtocolError::UnsupportedVersion { supported: 2 },
+                ErrorCode::Version,
+            ),
+            (ProtocolError::LinkExpired, ErrorCode::Expired),
+            (ProtocolError::Busy, ErrorCode::Busy),
+            (ProtocolError::BadMessage, ErrorCode::BadMessage),
+            (ProtocolError::SourceChanged, ErrorCode::SourceChanged),
+            (ProtocolError::FileUnavailable, ErrorCode::FileUnavailable),
+        ];
+        for (error, code) in cases {
+            let coded = refusal(&error);
+            assert_eq!(coded.code, code);
+            // Le message français ne change pas.
+            assert_eq!(coded.message(), describe(&error));
+        }
+        assert_eq!(
+            refusal(&ProtocolError::TooSoon { wait_secs: 30 })
+                .params
+                .get("s")
+                .map(String::as_str),
+            Some("30")
+        );
+    }
 
     #[test]
     fn space_check_keeps_a_margin() {

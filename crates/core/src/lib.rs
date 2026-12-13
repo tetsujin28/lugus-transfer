@@ -5,6 +5,7 @@
 //! les messages du protocole et les états d'une session.
 
 pub mod code;
+pub mod error;
 pub mod limiter;
 pub mod link;
 pub mod protocol;

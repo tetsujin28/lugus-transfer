@@ -19,12 +19,13 @@ use std::fmt;
 use std::net::IpAddr;
 use std::time::Duration;
 
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, Result};
 use iroh::address_lookup::{AddrFilter, AddressLookup};
 use iroh::endpoint::presets;
 pub use iroh::endpoint::{Connection, RecvStream, SendStream};
 use iroh::{Endpoint, PublicKey, RelayMode, SecretKey, TransportAddr};
 use iroh_mainline_address_lookup::DhtAddressLookup;
+use lugus_core::error::{Coded, ErrorCode};
 use lugus_core::link::LugusLink;
 use lugus_core::protocol::Message;
 use lugus_core::{wire, ALPN};
@@ -192,13 +193,20 @@ impl Beacon {
             let last = match tokio::time::timeout(left, self.connect(link)).await {
                 Ok(Ok(conn)) => return Ok(conn),
                 Ok(Err(err)) => err,
-                Err(_) => bail!("émetteur introuvable dans le délai imparti"),
+                Err(_) => {
+                    return Err(Coded::new(
+                        ErrorCode::NotFound,
+                        "émetteur introuvable dans le délai imparti",
+                    )
+                    .into())
+                }
             };
             if tokio::time::Instant::now() + RETRY_DELAY >= deadline {
-                return Err(last.context(
+                return Err(last.context(Coded::new(
+                    ErrorCode::NotFound,
                     "émetteur introuvable : vérifie que Lugus est toujours ouvert chez \
                      l'expéditeur et que le lien est le bon",
-                ));
+                )));
             }
             tokio::time::sleep(RETRY_DELAY).await;
             attempt += 1;
@@ -236,7 +244,12 @@ pub fn channel_binding(conn: &Connection, label: &[u8]) -> Result<[u8; 32]> {
 /// Envoie un message sous forme de trame (longueur + postcard).
 pub async fn send_msg(stream: &mut SendStream, message: &Message) -> Result<()> {
     let frame = wire::encode(message)?;
-    stream.write_all(&frame).await.map_err(net_err)
+    stream.write_all(&frame).await.map_err(lost)
+}
+
+/// Erreur d'un flux déjà ouvert : la connexion est perdue.
+pub fn lost(err: impl fmt::Display) -> anyhow::Error {
+    Coded::new(ErrorCode::ConnectionLost, format!("{err:#}")).into()
 }
 
 /// Taille maximale d'un message pendant la poignée de main, avant authentification.
@@ -245,7 +258,7 @@ pub const HANDSHAKE_MAX_LEN: usize = 4096;
 /// Lit le prochain message tramé, en refusant les corps de plus de `max_len` octets.
 pub async fn recv_msg(stream: &mut RecvStream, max_len: usize) -> Result<Message> {
     let mut header = [0u8; wire::HEADER_LEN];
-    stream.read_exact(&mut header).await.map_err(net_err)?;
+    stream.read_exact(&mut header).await.map_err(lost)?;
     let len = wire::body_len(header)?;
     if len > max_len {
         return Err(anyhow!(
@@ -253,7 +266,7 @@ pub async fn recv_msg(stream: &mut RecvStream, max_len: usize) -> Result<Message
         ));
     }
     let mut body = vec![0u8; len];
-    stream.read_exact(&mut body).await.map_err(net_err)?;
+    stream.read_exact(&mut body).await.map_err(lost)?;
     Ok(wire::decode(&body)?)
 }
 
