@@ -331,6 +331,35 @@ fn reveal_path(app: AppHandle, path: String) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+/// Enregistre un texte (résumé de livraison) là où l'utilisateur le choisit,
+/// en proposant `name` et le dossier `start`. Rend le chemin écrit, ou `None`
+/// si l'utilisateur a annulé.
+#[tauri::command]
+async fn save_text(
+    app: AppHandle,
+    name: String,
+    content: String,
+    start: Option<String>,
+) -> Result<Option<String>, String> {
+    let mut dialog = app
+        .dialog()
+        .file()
+        .set_file_name(name)
+        .add_filter("Texte", &["txt"]);
+    if let Some(start) = start.filter(|s| !s.is_empty()) {
+        let path = PathBuf::from(start);
+        if path.is_dir() {
+            dialog = dialog.set_directory(path);
+        }
+    }
+    let Some(chosen) = dialog.blocking_save_file() else {
+        return Ok(None);
+    };
+    let path = PathBuf::from(chosen.to_string());
+    std::fs::write(&path, content).map_err(|e| e.to_string())?;
+    Ok(Some(path.display().to_string()))
+}
+
 /// Son par défaut du système pour les notifications : sans nom de son, une
 /// notification Windows est muette et une notification macOS aussi.
 #[cfg(target_os = "macos")]
@@ -371,7 +400,8 @@ fn main() {
             open_path,
             open_release_page,
             reveal_path,
-            notify_end
+            notify_end,
+            save_text
         ])
         .run(tauri::generate_context!())
         .expect("Lugus Transfer n'a pas pu démarrer");

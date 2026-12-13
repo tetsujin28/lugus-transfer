@@ -121,6 +121,7 @@ function tauriBackend() {
     open: (path) => invoke("open_path", { path }),
     reveal: (path) => invoke("reveal_path", { path }),
     notify: (title, body, sound) => invoke("notify_end", { title, body, sound }),
+    saveText: (name, content, start) => invoke("save_text", { name, content, start }),
     openReleases: (url) => invoke("open_release_page", { url }),
     onEvent: (cb) => listen("lugus", (e) => cb(e.payload)),
     onDrop: (cb) => {
@@ -274,6 +275,7 @@ function demoBackend() {
     open: async () => log(t("demo_open"), "dim"),
     reveal: async () => log(t("demo_reveal"), "dim"),
     notify: async (title, body) => log(`[notification] ${title} : ${body}`, "dim"),
+    saveText: async (name, content) => { console.log(content); return `/Users/demo/Documents/${name}`; },
     openReleases: async () => log(t("demo_open"), "dim"),
     onEvent: (cb) => (handler = cb),
     onDrop: () => {},
@@ -772,6 +774,7 @@ async function showShare(link, code) {
 function startProgress(total) {
   S.total = total; S.startT = Date.now(); S.samples = [];
   S.route = null; S.relaySince = null; S.relayNoted = false;
+  S.routes = new Set(); S.startedAt = new Date();
   $("prog").classList.remove("hidden", "done");
   progress({ done: 0, verified: 0, total, path: "unknown" });
 }
@@ -789,6 +792,7 @@ function trackRoute(path, now) {
     S.relaySince = path === "relay" ? now : null;
     S.relayNoted = false;
   }
+  if (path === "direct" || path === "relay") S.routes?.add(path);
   const relay = path === "relay";
   $("route").classList.toggle("relay", relay);
   const show = relay && S.running && now - S.relaySince >= RELAY_NOTICE_MS;
@@ -891,6 +895,80 @@ function banner(ok, title, sub, actions) {
   b.innerHTML = `${esc(title)}${sub ? `<small>${esc(sub)}</small>` : ""}${actions ? `<div class="row">${actions}</div>` : ""}`;
 }
 
+// ------------------------------------------------------------------ Résumé
+// Résumé de la session terminée, pour un rapport de production : à copier ou
+// à enregistrer en texte. Rien n'est écrit d'office dans le dossier des rushes.
+
+function summaryButtons() {
+  return `<button class="btn2" id="sumCopy">${esc(t("sum_copy"))}</button><button class="btn2" id="sumSave">${esc(t("sum_save"))}</button>`;
+}
+
+const fmtDate = (d) => d.toLocaleString(LANG === "en" ? "en-GB" : LANG, { dateStyle: "short", timeStyle: "medium" });
+
+// `side` : "recv" ou "send" ; `e` : l'événement received ou delivered, avec
+// `seconds` (durée du transfert).
+function summaryText(side, e) {
+  const end = new Date();
+  const start = S.startedAt || new Date(end - (e.seconds || 0) * 1000);
+  const failed = e.failed || [];
+  const lines = [
+    t(side === "recv" ? "sum_title_recv" : "sum_title_send", { v: VERSION }),
+    "",
+    t("sum_content", { name: S.contentName || "-" }),
+    t("sum_start", { date: fmtDate(start) }),
+    t("sum_end", { date: fmtDate(end) }),
+    t("sum_duration", { d: fmtTime(e.seconds || 0) }),
+    t("sum_files_ok", { n: e.files, size: fmtBytes(e.bytes) }),
+  ];
+  if (failed.length) {
+    lines.push(t("sum_files_failed", { n: failed.length }));
+    for (const f of failed) lines.push(`  ✕ ${f.path} (${fmtBytes(f.size)}) : ${t("fail_" + f.reason)}`);
+  }
+  if (e.seconds > 0) lines.push(t("sum_speed", { speed: fmtBytes(e.bytes / e.seconds) + "/s" }));
+  const routes = S.routes || new Set();
+  const route = routes.size > 1 ? t("sum_path_mixed") : pathLabel(e.path);
+  lines.push(t("sum_path", { path: route }));
+  if (side === "recv") {
+    lines.push(t("sum_folder", { path: e.folder }));
+    lines.push(e.mhl ? t("sum_mhl", { path: e.mhl }) : t("sum_no_mhl"));
+  } else {
+    lines.push(t("sum_receipt", { hash: e.receipt }));
+  }
+  lines.push("", "Lugus Transfer by Domingo Olmo Martin");
+  return lines.join("\n") + "\n";
+}
+
+// Nom de fichier proposé : Lugus_<réception|livraison>_<contenu>_<date>.txt,
+// sans caractères refusés par Windows ou macOS.
+function summaryName(side) {
+  const d = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}_${pad(d.getHours())}${pad(d.getMinutes())}`;
+  const name = (S.contentName || "").replace(/[\\/:*?"<>|]+/g, "-").trim();
+  return [t(side === "recv" ? "sum_file_recv" : "sum_file_send"), name, stamp].filter(Boolean).join("_") + ".txt";
+}
+
+async function copyText(text) {
+  try { await navigator.clipboard.writeText(text); return true; } catch {}
+  const area = document.createElement("textarea");
+  area.value = text; area.style.position = "fixed"; area.style.opacity = "0";
+  document.body.appendChild(area); area.select();
+  const ok = document.execCommand("copy");
+  area.remove();
+  return ok;
+}
+
+function wireSummary(side, e, folder) {
+  const text = summaryText(side, e);
+  $("sumCopy").onclick = async () => log(t(await copyText(text) ? "sum_copied" : "sum_copy_fail"), "dim");
+  $("sumSave").onclick = async () => {
+    try {
+      const path = await api.saveText(summaryName(side), text, folder);
+      if (path) log(t("sum_saved", { path }));
+    } catch (err) { log(t("sum_save_fail", { raw: String(err) }), "err"); }
+  };
+}
+
 function finish(ok, title, sub, actions) {
   $("relayNote").classList.add("hidden");
   S.running = false;
@@ -922,6 +1000,7 @@ function onEvent(e) {
       showShare(e.link, e.code); setPub("pending");
       phase("ph_publishing", null, { key: "ph_publishing_sub" });
       log(t("ev_ready", { name: e.name, n: e.files, size: fmtBytes(e.bytes) }));
+      S.contentName = e.name;
       if (!e.relay) log(t("ev_no_relay"), "warn");
       setChip("wait", "chip_publishing");
       break;
@@ -981,14 +1060,15 @@ function onEvent(e) {
         phase("ph_delivered_partial", null, null, "warn");
         finishPartial(t("banner_delivered_partial"),
           t("banner_delivered_partial_sub", { n: e.files, size: fmtBytes(e.bytes), path: pathLabel(e.path), f: e.failed.length }),
-          e.failed, t("fail_hint_send"));
+          e.failed, t("fail_hint_send"), summaryButtons());
         logFailed(e.failed);
         notifyEnd(t("notif_delivered_partial"), t("notif_delivered_partial_body", { n: e.files, f: e.failed.length }));
       } else {
         phase("ph_delivered", null, null, "ok");
-        finish(true, t("banner_delivered"), t("banner_delivered_sub", { n: e.files, size: fmtBytes(e.bytes), path: pathLabel(e.path) }));
+        finish(true, t("banner_delivered"), t("banner_delivered_sub", { n: e.files, size: fmtBytes(e.bytes), path: pathLabel(e.path) }), summaryButtons());
         notifyEnd(t("notif_delivered"), t("notif_delivered_body", { n: e.files, size: fmtBytes(e.bytes) }));
       }
+      wireSummary("send", { ...e, seconds: (Date.now() - S.startT) / 1000 }, null);
       log(t("ev_receipt", { hash: e.receipt.slice(0, 16) }), "dim");
       break;
     case "expired":
@@ -1020,6 +1100,7 @@ function onEvent(e) {
     case "manifest":
       log(t("ev_code_ok"));
       log(t("ev_manifest", { name: e.name, n: e.files, size: fmtBytes(e.bytes), o: e.originals, p: e.proxies, s: e.sidecars }));
+      S.contentName = e.name;
       // En mode Noctiluca, tout est reçu sans écran de choix.
       if (S.night) { step("transfer"); setChip("run", "chip_receiving"); startProgress(e.bytes); }
       break;
@@ -1052,7 +1133,7 @@ function onEvent(e) {
     case "received": {
       S.result = { folder: e.folder, mhl: e.mhl };
       const buttons = `<button class="btn2" id="openFolder">${esc(t("open_folder"))}</button>`
-        + (e.mhl ? `<button class="btn2" id="showMhl">${esc(t("show_mhl"))}</button>` : "");
+        + (e.mhl ? `<button class="btn2" id="showMhl">${esc(t("show_mhl"))}</button>` : "") + summaryButtons();
       if (e.failed?.length) {
         phase("ph_received_partial", null, null, "warn");
         finishPartial(t("banner_received_partial"),
@@ -1066,6 +1147,7 @@ function onEvent(e) {
         notifyEnd(t("notif_received"), t("notif_received_body", { n: e.files, size: fmtBytes(e.bytes) }));
       }
       $("openFolder").onclick = () => api.open(S.result.folder);
+      wireSummary("recv", e, e.folder);
       if (e.mhl) { $("showMhl").onclick = () => api.reveal(S.result.mhl); log(t("ev_mhl", { path: e.mhl }), "dim"); }
       break;
     }
