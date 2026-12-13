@@ -52,6 +52,9 @@ const PROGRESS_INTERVAL: Duration = Duration::from_millis(500);
 const STATUS_INTERVAL: Duration = Duration::from_secs(1);
 /// Délai maximal pour confirmer la publication du lien dans la DHT.
 const PUBLISH_CHECK_TIMEOUT: Duration = Duration::from_secs(90);
+/// Marge gardée libre sur le disque de destination en plus des fichiers
+/// (journaux, MHL, métadonnées du système de fichiers).
+pub const SPACE_MARGIN: u64 = 64 * 1024 * 1024;
 
 /// Nom de l'outil inscrit dans les MHL.
 pub const TOOL_NAME: &str = concat!(
@@ -145,9 +148,12 @@ pub enum Event {
     },
     /// Le contenu proposé, en attente du choix de l'utilisateur
     /// (`ReceiveOptions` avec un canal de choix). L'indice de chaque fichier
-    /// est sa position dans `files`.
+    /// est sa position dans `files`. `free` : espace libre à destination (absent
+    /// s'il n'a pas pu être lu) ; `margin` : marge à garder en plus.
     Choose {
         files: Vec<ChoiceEntry>,
+        free: Option<u64>,
+        margin: u64,
     },
     /// Fichiers choisis par l'utilisateur.
     Chosen {
@@ -230,6 +236,9 @@ pub struct ChoiceEntry {
     pub path: String,
     pub size: u64,
     pub kind: FileKind,
+    /// Octets déjà présents à destination (reprise ou fichier déjà reçu) :
+    /// ils ne prendront pas de place en plus.
+    pub present: u64,
 }
 
 /// Canal par lequel l'interface donne les fichiers choisis (indices dans le
@@ -735,16 +744,32 @@ pub async fn run_receiver(
     // Choix de l'utilisateur, ou tout le contenu. Proxys d'abord.
     let chosen = match choices.as_mut() {
         Some(choices) => {
+            // Ce qui est déjà à destination, pour que l'écran de choix calcule
+            // la place réellement nécessaire.
+            let present = {
+                let manifest = manifest.clone();
+                let base = layout.base.clone();
+                tokio::task::spawn_blocking(move || {
+                    let all: Vec<u32> = (0..manifest.files.len() as u32).collect();
+                    crate::already_received(&manifest, &all, &base)
+                })
+                .await?
+            };
+            let free = free_space(&options.dest).await;
             emit(Event::Choose {
                 files: manifest
                     .files
                     .iter()
-                    .map(|f| ChoiceEntry {
+                    .zip(present)
+                    .map(|(f, (_, present))| ChoiceEntry {
                         path: f.path.clone(),
                         size: f.size,
                         kind: f.kind,
+                        present,
                     })
                     .collect(),
+                free,
+                margin: SPACE_MARGIN,
             });
             let picked = choices.recv().await.context("réception annulée")?;
             let chosen = clean_choice(picked, manifest.files.len())?;
@@ -765,7 +790,6 @@ pub async fn run_receiver(
     };
     let order = crate::order(&manifest, &selection);
     let total: u64 = order.iter().map(|&i| manifest.files[i as usize].size).sum();
-    send_msg(&mut send, &Message::Select(selection)).await?;
 
     // Ce qui est déjà sur le disque (reprise) compte dès le départ, pour que
     // l'avancement ne recule jamais et soit le même chez l'émetteur.
@@ -777,6 +801,21 @@ pub async fn run_receiver(
             .await?
     };
     let resumed: u64 = already.iter().map(|(_, bytes)| bytes).sum();
+
+    // Assez de place à destination ? Vérifié avant d'annoncer la sélection :
+    // l'émetteur garde son lien et attend une nouvelle tentative.
+    let needed = total.saturating_sub(resumed);
+    if let Some(free) = free_space(&options.dest).await {
+        if lacks_space(needed, free) {
+            let wanted = needed.saturating_add(SPACE_MARGIN);
+            bail!(
+                "espace insuffisant à destination : {} nécessaires, {} libres ({wanted} / {free} octets)",
+                french_size(wanted),
+                french_size(free)
+            );
+        }
+    }
+    send_msg(&mut send, &Message::Select(selection)).await?;
 
     let transfer_started = Instant::now();
     let mhl_started = chrono::Local::now();
@@ -971,6 +1010,38 @@ pub async fn run_receiver(
     Ok(())
 }
 
+/// Espace libre à destination, `None` s'il ne peut pas être lu (certains
+/// partages réseau) : la réception se fait alors sans ce contrôle.
+async fn free_space(dest: &std::path::Path) -> Option<u64> {
+    let dest = dest.to_path_buf();
+    tokio::task::spawn_blocking(move || lugus_store::available_space(&dest).ok())
+        .await
+        .ok()
+        .flatten()
+}
+
+/// `true` si `needed` octets, plus la marge, ne tiennent pas dans `free`.
+pub fn lacks_space(needed: u64, free: u64) -> bool {
+    needed.saturating_add(SPACE_MARGIN) > free
+}
+
+/// Taille lisible en français, en unités décimales comme l'interface :
+/// « 412,3 Go ».
+fn french_size(bytes: u64) -> String {
+    const UNITS: [&str; 5] = ["octets", "Ko", "Mo", "Go", "To"];
+    let mut value = bytes as f64;
+    let mut unit = 0;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
+        unit += 1;
+    }
+    if unit == 0 {
+        format!("{bytes} octets")
+    } else {
+        format!("{value:.1} {}", UNITS[unit]).replace('.', ",")
+    }
+}
+
 /// Indices choisis : triés, sans doublon, tous valides, au moins un.
 fn clean_choice(mut picked: Vec<u32>, count: usize) -> Result<Vec<u32>> {
     picked.sort_unstable();
@@ -1097,6 +1168,25 @@ fn finish_with(action: EndAction, emit: &Emit) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn space_check_keeps_a_margin() {
+        let gb = 1_000_000_000;
+        assert!(!lacks_space(100 * gb, 200 * gb));
+        assert!(lacks_space(200 * gb, 200 * gb));
+        assert!(lacks_space(200 * gb - SPACE_MARGIN + 1, 200 * gb));
+        assert!(!lacks_space(200 * gb - SPACE_MARGIN, 200 * gb));
+        // Reprise complète : rien à écrire, toujours accepté s'il reste la marge.
+        assert!(!lacks_space(0, SPACE_MARGIN));
+        assert!(lacks_space(u64::MAX, 0));
+    }
+
+    #[test]
+    fn sizes_are_written_in_french() {
+        assert_eq!(french_size(512), "512 octets");
+        assert_eq!(french_size(412_300_000_000), "412,3 Go");
+        assert_eq!(french_size(1_500_000_000_000), "1,5 To");
+    }
 
     #[test]
     fn choice_is_cleaned() {

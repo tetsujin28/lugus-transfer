@@ -67,6 +67,7 @@ const ENGINE_ERRORS = [
   [/vérification de ([^:]+?): .*hash du fichier différent de la source/, "err_hash", (m) => ({ path: m[1] })],
   [/hash du fichier différent de la source|bloc altéré/, "err_hash", () => ({ path: "" })],
   [/version de lien non prise en charge/, "err_version"],
+  [/espace insuffisant à destination.*\((\d+) \/ (\d+) octets\)/, "err_no_space", (m) => ({ need: fmtBytes(+m[1]), free: fmtBytes(+m[2]) })],
   [/code invalide \(vérifié en local/, "err_code_invalid"],
   [/lien invalide/, "err_link_invalid"],
   [/l'émetteur n'a pas prouvé qu'il connaît le code/, "err_sender_proof"],
@@ -250,7 +251,7 @@ function demoBackend() {
       later(d + 2500, () => {
         handler({ type: "manifest", name: day(), files: demoEntries.length, bytes: all, originals: count("Original"), proxies: count("Proxy"), sidecars: count("Sidecar") });
         if (o.start_at) go(demoEntries.map((_, i) => i));
-        else { chooseFn = go; handler({ type: "choose", files: demoEntries }); }
+        else { chooseFn = go; handler({ type: "choose", files: demoEntries.map((e) => ({ ...e, present: 0 })), free: window.LUGUS_DEMO_FREE ?? 1.8e12, margin: 64 * 1024 * 1024 }); }
       });
     },
     newCode: async () => later(200, () => handler({ type: "new_code", code: code() })),
@@ -544,8 +545,8 @@ function renderGo() {
 
 const KINDS = [["Original", "kind_original"], ["Proxy", "kind_proxy"], ["Sidecar", "kind_sidecar"]];
 
-function openPicker(side, entries) {
-  S.pick = { side, entries, on: new Set(entries.map((_, i) => i)), open: new Set() };
+function openPicker(side, entries, space) {
+  S.pick = { side, entries, on: new Set(entries.map((_, i) => i)), open: new Set(), free: space?.free ?? null, margin: space?.margin ?? 0 };
   $("idle").classList.add("hidden");
   $("picker").classList.remove("hidden");
   renderPicker();
@@ -633,12 +634,22 @@ function renderPicker() {
 
   // Résumé et bouton.
   const bytes = [...p.on].reduce((a, i) => a + p.entries[i].size, 0);
-  $("pickSum").innerHTML = p.on.size
+  // Réception : place réellement nécessaire (ce qui est déjà à destination
+  // ne compte pas), comparée à l'espace libre, marge comprise.
+  const need = [...p.on].reduce((a, i) => a + p.entries[i].size - (p.entries[i].present || 0), 0) + (p.margin || 0);
+  const short = recv && p.free != null && p.on.size > 0 && need > p.free;
+  let space = "";
+  if (recv && p.free != null) {
+    space = short
+      ? `<span class="space bad">${esc(t("pick_no_space", { need: fmtBytes(need), free: fmtBytes(p.free) }))}</span>`
+      : `<span class="space">${esc(t("pick_free", { free: fmtBytes(p.free) }))}</span>`;
+  }
+  $("pickSum").innerHTML = (p.on.size
     ? t("pick_summary", { n: `<b>${p.on.size}</b>`, total: p.entries.length, size: `<b>${esc(fmtBytes(bytes))}</b>` })
-    : esc(t("pick_empty"));
+    : esc(t("pick_empty"))) + space;
   $("pickOk").classList.toggle("hidden", !recv);
   $("pickOk").textContent = t("pick_confirm_recv");
-  $("pickOk").disabled = p.on.size === 0;
+  $("pickOk").disabled = p.on.size === 0 || short;
   if (!recv) { renderDrop(); renderGo(); }
 }
 
@@ -974,7 +985,7 @@ function onEvent(e) {
       step("choose");
       phase("ph_choose", null, { key: "ph_choose_sub" });
       setChip("wait", "chip_choosing");
-      openPicker("recv", e.files);
+      openPicker("recv", e.files, { free: e.free, margin: e.margin });
       break;
     case "chosen":
       step("transfer");

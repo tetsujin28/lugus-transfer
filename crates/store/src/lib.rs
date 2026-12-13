@@ -370,6 +370,62 @@ fn volume_label(_path: &Path) -> Option<String> {
     None
 }
 
+/// Espace libre, en octets, sur le volume qui contient `path` (un dossier qui
+/// existe), tel qu'il est disponible pour l'utilisateur courant : quotas et
+/// réserve du système déduits.
+#[cfg(windows)]
+pub fn available_space(path: &Path) -> io::Result<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+
+    let mut wide: Vec<u16> = path.as_os_str().encode_wide().collect();
+    wide.push(0);
+    let mut free = 0u64;
+    // SAFETY : chemin terminé par zéro ; seul le premier compteur est demandé,
+    // les deux autres pointeurs sont nuls (autorisé par l'API).
+    let ok = unsafe {
+        GetDiskFreeSpaceExW(
+            wide.as_ptr(),
+            &mut free,
+            std::ptr::null_mut(),
+            std::ptr::null_mut(),
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(free)
+}
+
+/// Espace libre, en octets, sur le volume qui contient `path` (un dossier qui
+/// existe), tel qu'il est disponible pour l'utilisateur courant : réserve du
+/// système déduite.
+#[cfg(unix)]
+pub fn available_space(path: &Path) -> io::Result<u64> {
+    use std::os::unix::ffi::OsStrExt;
+
+    let c_path = std::ffi::CString::new(path.as_os_str().as_bytes())
+        .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "chemin avec un octet nul"))?;
+    // SAFETY : `statvfs` est une structure C simple, remplie par l'appel.
+    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
+    // SAFETY : chemin terminé par zéro, structure valide et assez grande.
+    if unsafe { libc::statvfs(c_path.as_ptr(), &mut stat) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    // Les types varient selon le système (u32 sur macOS) : tout en u64.
+    #[allow(clippy::unnecessary_cast)]
+    let free = (stat.f_bavail as u64).saturating_mul(stat.f_frsize as u64);
+    Ok(free)
+}
+
+#[cfg(not(any(windows, unix)))]
+pub fn available_space(_path: &Path) -> io::Result<u64> {
+    Err(io::Error::new(
+        io::ErrorKind::Unsupported,
+        "espace libre inconnu sur ce système",
+    ))
+}
+
 /// Remplace les caractères interdits dans un nom de fichier (Windows compris)
 /// et retire les espaces et points en début ou fin de nom.
 fn sanitize_name(name: &str) -> String {
@@ -481,6 +537,14 @@ pub fn is_safe_relative_path(path: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn free_space_is_read() {
+        let free = available_space(&std::env::temp_dir()).unwrap();
+        assert!(free > 0);
+        let missing = std::env::temp_dir().join("lugus-dossier-qui-n-existe-pas");
+        assert!(available_space(&missing).is_err());
+    }
 
     #[test]
     fn classify_files() {
