@@ -15,6 +15,7 @@ use lugus_core::link::LugusLink;
 use lugus_transfer::session::{
     error_event, run_receiver, run_sender, Emit, Event, ReceiveOptions, SendOptions, SenderCommand,
 };
+use lugus_transfer::throttle::{mbits_to_bytes, THROTTLE};
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_notification::NotificationExt;
@@ -360,6 +361,14 @@ async fn save_text(
     Ok(Some(path.display().to_string()))
 }
 
+/// Limite de débit de cette machine, en Mbit/s (0 : aucune). Appelée au
+/// lancement et à chaque changement dans les Réglages ; prend effet tout de
+/// suite, même pendant un transfert.
+#[tauri::command]
+fn set_rate_limit(mbits: u64) {
+    THROTTLE.set_rate(mbits_to_bytes(mbits));
+}
+
 /// Son par défaut du système pour les notifications : sans nom de son, une
 /// notification Windows est muette et une notification macOS aussi.
 #[cfg(target_os = "macos")]
@@ -401,7 +410,8 @@ fn main() {
             open_release_page,
             reveal_path,
             notify_end,
-            save_text
+            save_text,
+            set_rate_limit
         ])
         .run(tauri::generate_context!())
         .expect("Lugus Transfer n'a pas pu démarrer");

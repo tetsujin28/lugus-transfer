@@ -41,7 +41,7 @@ function applyLang() {
   document.querySelectorAll("[data-i18n-ph]").forEach((el) => (el.placeholder = t(el.dataset.i18nPh)));
   document.querySelectorAll("[data-i18n-title]").forEach((el) => (el.title = t(el.dataset.i18nTitle)));
   document.querySelectorAll("#lang button").forEach((b) => b.classList.toggle("on", b.dataset.l === LANG));
-  renderDrop(); renderDest(); renderGo(); renderIdle(); renderSteps(); renderPhase(); renderPub(); renderPicker(); checkInputs();
+  renderDrop(); renderDest(); renderGo(); renderIdle(); renderSteps(); renderPhase(); renderPub(); renderPicker(); checkInputs(); renderSpeedCap();
   $("vLabel").textContent = t(S.mode === "send" ? "verified_remote" : "verified_local");
   S.modalFn?.();
 }
@@ -122,6 +122,7 @@ function tauriBackend() {
     reveal: (path) => invoke("reveal_path", { path }),
     notify: (title, body, sound) => invoke("notify_end", { title, body, sound }),
     saveText: (name, content, start) => invoke("save_text", { name, content, start }),
+    setRateLimit: (mbits) => invoke("set_rate_limit", { mbits }),
     openReleases: (url) => invoke("open_release_page", { url }),
     onEvent: (cb) => listen("lugus", (e) => cb(e.payload)),
     onDrop: (cb) => {
@@ -276,6 +277,7 @@ function demoBackend() {
     reveal: async () => log(t("demo_reveal"), "dim"),
     notify: async (title, body) => log(`[notification] ${title} : ${body}`, "dim"),
     saveText: async (name, content) => { console.log(content); return `/Users/demo/Documents/${name}`; },
+    setRateLimit: async () => {},
     openReleases: async () => log(t("demo_open"), "dim"),
     onEvent: (cb) => (handler = cb),
     onDrop: () => {},
@@ -1302,6 +1304,7 @@ function settingsBox() {
     const on = store.get("updateCheck", true);
     const notify = store.get("notifyEnd", true);
     const sound = store.get("notifySound", true);
+    const limit = rateLimit();
     $("modalBox").innerHTML = `
       <h2>${esc(t("settings"))}</h2>
       <h4>${esc(t("notify_title"))}</h4>
@@ -1310,6 +1313,10 @@ function settingsBox() {
       <label class="opt"><input type="checkbox" id="optSound"${sound ? " checked" : ""}${notify ? "" : " disabled"}>
         <span>${esc(t("notify_sound"))}</span></label>
       <p>${esc(t("notify_end_sub"))}</p>
+      <h4>${esc(t("limit_title"))}</h4>
+      <label class="opt"><span>${esc(t("limit_label"))}</span>
+        <select id="optLimit">${RATE_LIMITS.map((m) => `<option value="${m}"${m === limit ? " selected" : ""}>${esc(limitLabel(m))}</option>`).join("")}</select></label>
+      <p>${esc(t("limit_sub"))}</p>
       <h4>${esc(t("updates_title"))}</h4>
       <label class="opt"><input type="checkbox" id="optUpdate"${on ? " checked" : ""}>
         <span>${esc(t("update_check"))}</span></label>
@@ -1317,9 +1324,26 @@ function settingsBox() {
       <div class="acts"><button class="go" id="modalOk">${esc(t("close"))}</button></div>`;
     $("optNotify").onchange = () => { store.set("notifyEnd", $("optNotify").checked); $("optSound").disabled = !$("optNotify").checked; };
     $("optSound").onchange = () => store.set("notifySound", $("optSound").checked);
+    $("optLimit").onchange = () => setRateLimit(+$("optLimit").value);
     $("optUpdate").onchange = () => { store.set("updateCheck", $("optUpdate").checked); checkUpdate(); };
     $("modalOk").onclick = closeModal;
   };
+}
+
+// Limite de débit de cette machine, en Mbit/s (0 : aucune). Le moteur
+// l'applique tout de suite, même pendant un transfert.
+const RATE_LIMITS = [0, 10, 25, 50, 100, 250, 500];
+const rateLimit = () => { const m = +store.get("rateLimit", 0); return RATE_LIMITS.includes(m) ? m : 0; };
+const limitLabel = (m) => (m ? t("limit_value", { n: m }) : t("limit_none"));
+function setRateLimit(mbits) {
+  store.set("rateLimit", mbits);
+  Promise.resolve(api.setRateLimit(mbits)).catch(() => {});
+  renderSpeedCap();
+}
+function renderSpeedCap() {
+  const m = rateLimit();
+  $("speedCap").textContent = m ? t("limit_cap", { n: m }) : "";
+  $("speedCap").classList.toggle("hidden", !m);
 }
 
 // Notification système de fin de session (réglable dans les Réglages). Un
@@ -1332,6 +1356,9 @@ function notifyEnd(title, body) {
 // ------------------------------------------------------------------ Démarrage
 
 function init() {
+  // Limite enregistrée : appliquée dès le lancement.
+  Promise.resolve(api.setRateLimit(rateLimit())).catch(() => {});
+  renderSpeedCap();
   Promise.resolve(window.__TAURI__?.app?.getVersion?.())
     .then((v) => { if (v) VERSION = v; S.modalFn?.(); renderVersion(); return checkUpdate(); })
     .catch(() => checkUpdate());

@@ -30,6 +30,7 @@
 
 pub mod power;
 pub mod session;
+pub mod throttle;
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -336,6 +337,8 @@ async fn serve_file(
             send_msg(&mut send, &header).await?;
             send.write_all(block).await.map_err(net_err)?;
             sent.fetch_add(len as u64, Ordering::Relaxed);
+            // Limite de débit de cette machine (Réglages).
+            throttle::THROTTLE.pace(len as u64).await;
         }
         position += len as u64;
     }
@@ -770,6 +773,9 @@ async fn fetch_file(
                         result.with_context(|| format!("écriture de {}", entry.path))?;
                         received.fetch_add(u64::from(len), Ordering::Relaxed);
                         counted += u64::from(len);
+                        // Limite de débit de cette machine (Réglages) : lire
+                        // moins vite fait ralentir l'émetteur.
+                        throttle::THROTTLE.pace(u64::from(len)).await;
                     }
                     Message::FileDone { full_hash } => {
                         let reread = verified.clone();
