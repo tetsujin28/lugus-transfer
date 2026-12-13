@@ -11,6 +11,16 @@
 //!   la livraison continue. Une coupure réseau ou une erreur d'écriture sur le
 //!   disque arrête au contraire toute la session, qui pourra reprendre.
 //!
+//! Reprise rapide, tant que les applications restent ouvertes :
+//! - l'émetteur garde l'état du hash de chaque fichier tous les 1 Gio, et son
+//!   hash complet une fois lu en entier (`HashMemo`). Une reprise ne relit
+//!   que depuis le dernier point mémorisé, et un fichier déjà livré n'est pas
+//!   relu du tout ;
+//! - le destinataire se souvient des fichiers déjà relus et vérifiés sur son
+//!   disque (`remember`, `recall`) : à la reprise, ils ne sont pas relus,
+//!   sauf si leur taille ou leur date a changé. Après un redémarrage, tout
+//!   est relu comme avant.
+//!
 //! L'intégrité en route est déjà garantie par QUIC (chiffrement authentifié).
 //! Les hash servent à vérifier ce qui est réellement écrit sur le disque et à
 //! reprendre un transfert interrompu sans doute possible.
@@ -24,7 +34,8 @@ pub mod session;
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, LazyLock, Mutex};
+use std::time::SystemTime;
 
 use anyhow::{anyhow, bail, Context, Result};
 use lugus_core::protocol::{
@@ -36,7 +47,7 @@ use lugus_noctiluca::{
 };
 use lugus_store::incoming::{hash_file, Incoming, Opened, Verified};
 use lugus_store::SourcePart;
-use tokio::io::AsyncReadExt;
+use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use tokio::task::{spawn_blocking, JoinSet};
 
 /// Nombre de fichiers reçus en parallèle par défaut.
@@ -55,10 +66,76 @@ pub struct SourceSpec {
     pub only: Option<Vec<String>>,
 }
 
-/// Contenu proposé par l'émetteur : le manifeste et les dossiers où le lire.
+/// Contenu proposé par l'émetteur : le manifeste, les dossiers où le lire et,
+/// pour chaque fichier, ce qui est déjà connu de son hash.
 pub struct Source {
     parts: Vec<SourcePart>,
     manifest: Manifest,
+    hashes: Vec<Mutex<HashMemo>>,
+}
+
+/// Intervalle entre deux états mémorisés du hash d'un fichier : une reprise
+/// relit au plus cette quantité avant de renvoyer des données.
+pub const CHECKPOINT_EVERY: u64 = 256 * BLOCK_SIZE;
+
+/// Ce que l'émetteur sait du hash BLAKE3 complet d'un fichier, pour ne pas le
+/// relire depuis le début à chaque reprise. Valable tant que le fichier n'a pas
+/// changé (taille et date vérifiées à chaque ouverture).
+#[derive(Clone)]
+pub struct HashMemo {
+    every: u64,
+    /// Hash complet, une fois le fichier lu en entier.
+    full: Option<Hash>,
+    /// États du hash après les `n` premiers octets, `n` multiple de `every`,
+    /// par ordre croissant.
+    checkpoints: Vec<(u64, blake3::Hasher)>,
+}
+
+impl HashMemo {
+    pub fn new(every: u64) -> Self {
+        assert!(every > 0 && every % BLOCK_SIZE == 0);
+        Self {
+            every,
+            full: None,
+            checkpoints: Vec::new(),
+        }
+    }
+
+    pub fn full(&self) -> Option<Hash> {
+        self.full
+    }
+
+    /// Point de départ de la lecture pour une reprise à `offset` : le dernier
+    /// état mémorisé avant `offset`, sinon le début du fichier.
+    pub fn start_for(&self, offset: u64) -> (u64, blake3::Hasher) {
+        self.checkpoints
+            .iter()
+            .rev()
+            .find(|(at, _)| *at <= offset)
+            .map(|(at, state)| (*at, state.clone()))
+            .unwrap_or_else(|| (0, blake3::Hasher::new()))
+    }
+
+    /// À appeler après chaque bloc lu : mémorise l'état quand `position`
+    /// (octets déjà hachés) tombe sur un multiple de l'intervalle.
+    pub fn note(&mut self, position: u64, state: &blake3::Hasher) {
+        if position == 0 || position % self.every != 0 {
+            return;
+        }
+        if let Err(at) = self
+            .checkpoints
+            .binary_search_by_key(&position, |(p, _)| *p)
+        {
+            self.checkpoints.insert(at, (position, state.clone()));
+        }
+    }
+
+    /// Fichier lu en entier : le hash complet suffit, les états intermédiaires
+    /// ne servent plus.
+    pub fn finish(&mut self, full: Hash) {
+        self.full = Some(full);
+        self.checkpoints.clear();
+    }
 }
 
 impl Source {
@@ -92,7 +169,20 @@ impl Source {
             scanned.push((manifest, lugus_store::source_root(&spec.path)?));
         }
         let (manifest, parts) = lugus_store::combine(scanned)?;
-        Ok(Self { parts, manifest })
+        let hashes = manifest
+            .files
+            .iter()
+            .map(|_| Mutex::new(HashMemo::new(CHECKPOINT_EVERY)))
+            .collect();
+        Ok(Self {
+            parts,
+            manifest,
+            hashes,
+        })
+    }
+
+    fn memo(&self, file: usize) -> std::sync::MutexGuard<'_, HashMemo> {
+        self.hashes[file].lock().expect("verrou empoisonné")
     }
 
     pub fn manifest(&self) -> &Manifest {
@@ -194,16 +284,41 @@ async fn serve_file(
     let Ok(mut reader) = tokio::fs::File::open(&path).await else {
         return refuse(&mut send, ProtocolError::FileUnavailable).await;
     };
+    // Même taille et même date que dans le manifeste : sinon le fichier a
+    // changé, et ce que l'on sait de son hash ne vaut plus.
     match reader.metadata().await {
-        Ok(metadata) if metadata.len() == entry.size => {}
+        Ok(metadata)
+            if metadata.len() == entry.size
+                && (entry.modified_unix.is_none()
+                    || lugus_store::modified_unix(&metadata) == entry.modified_unix) => {}
         _ => return refuse(&mut send, ProtocolError::SourceChanged).await,
     }
 
-    // Le fichier est lu en entier pour calculer son hash complet ; seuls les
-    // blocs à partir de `offset` sont envoyés.
-    let mut full = blake3::Hasher::new();
+    let index = file as usize;
+    // Fichier déjà lu en entier dans cette session et seulement son hash
+    // demandé (il est déjà complet chez le destinataire) : rien à relire.
+    let known = source.memo(index).full();
+    if let (Some(full_hash), true) = (known, offset == entry.size) {
+        send_msg(
+            &mut send,
+            &Message::FileDone {
+                full_hash: Some(full_hash),
+            },
+        )
+        .await?;
+        send.finish().map_err(net_err)?;
+        return Ok(());
+    }
+
+    // Le hash complet couvre tout le fichier : on repart du dernier état
+    // mémorisé avant `offset` (ou du début), et seuls les blocs à partir de
+    // `offset` sont envoyés.
+    let (start, mut full) = source.memo(index).start_for(offset);
+    if start > 0 && reader.seek(std::io::SeekFrom::Start(start)).await.is_err() {
+        return refuse(&mut send, ProtocolError::FileUnavailable).await;
+    }
     let mut buffer = vec![0u8; BLOCK_SIZE as usize];
-    let mut position = 0u64;
+    let mut position = start;
     while position < entry.size {
         let len = BLOCK_SIZE.min(entry.size - position) as usize;
         if reader.read_exact(&mut buffer[..len]).await.is_err() {
@@ -211,6 +326,7 @@ async fn serve_file(
         }
         let block = &buffer[..len];
         full.update(block);
+        source.memo(index).note(position + len as u64, &full);
         if position >= offset {
             let header = Message::Block {
                 offset: position,
@@ -224,8 +340,10 @@ async fn serve_file(
         position += len as u64;
     }
 
+    let full_hash = *full.finalize().as_bytes();
+    source.memo(index).finish(full_hash);
     let done = Message::FileDone {
-        full_hash: Some(*full.finalize().as_bytes()),
+        full_hash: Some(full_hash),
     };
     send_msg(&mut send, &done).await?;
     send.finish().map_err(net_err)?;
@@ -477,6 +595,49 @@ impl Drop for Busy {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Fichiers déjà vérifiés
+// ---------------------------------------------------------------------------
+
+/// Fichier relu et vérifié sur le disque de destination dans ce processus,
+/// avec sa taille et sa date au moment de la vérification.
+struct Known {
+    len: u64,
+    modified: Option<SystemTime>,
+    verified: Verified,
+}
+
+/// Fichiers déjà relus et vérifiés depuis l'ouverture de l'application. Une
+/// reprise ne les relit pas, sauf si leur taille ou leur date a changé.
+static VERIFIED: LazyLock<Mutex<HashMap<PathBuf, Known>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Note qu'un fichier vient d'être relu et vérifié sur le disque.
+pub fn remember(path: &Path, verified: Verified) {
+    let Ok(metadata) = std::fs::metadata(path) else {
+        return;
+    };
+    let known = Known {
+        len: metadata.len(),
+        modified: metadata.modified().ok(),
+        verified,
+    };
+    VERIFIED
+        .lock()
+        .expect("verrou empoisonné")
+        .insert(path.to_path_buf(), known);
+}
+
+/// Résultat d'une vérification déjà faite sur ce fichier, s'il n'a changé ni
+/// de taille ni de date depuis. Sans date lisible, on relit.
+pub fn recall(path: &Path) -> Option<Verified> {
+    let metadata = std::fs::metadata(path).ok()?;
+    let modified = metadata.modified().ok()?;
+    let verified = VERIFIED.lock().expect("verrou empoisonné");
+    let known = verified.get(path)?;
+    (known.len == metadata.len() && known.modified == Some(modified)).then_some(known.verified)
+}
+
 fn destination(base: &Path, entry_path: &str) -> PathBuf {
     let mut path = base.to_path_buf();
     for part in entry_path.split('/') {
@@ -544,9 +705,18 @@ async fn fetch_file(
                 }
             };
             let reread = verified.clone();
+            let size = entry.size;
             let local = spawn_blocking(move || {
                 let _busy = busy;
-                hash_file(&path, Some(&reread))
+                // Déjà relu et vérifié depuis l'ouverture de l'application :
+                // pas besoin de le relire.
+                if let Some(known) = recall(&path) {
+                    reread.fetch_add(size, Ordering::Relaxed);
+                    return Ok(known);
+                }
+                let local = hash_file(&path, Some(&reread))?;
+                remember(&path, local);
+                Ok::<Verified, std::io::Error>(local)
             })
             .await??;
             if source_hash != Some(local.blake3) {
@@ -605,7 +775,12 @@ async fn fetch_file(
                         let reread = verified.clone();
                         let result = spawn_blocking(move || {
                             let _busy = busy;
-                            incoming.finish(full_hash, Some(&reread))
+                            let final_path = incoming.final_path().to_path_buf();
+                            let result = incoming.finish(full_hash, Some(&reread));
+                            if let Ok(done) = &result {
+                                remember(&final_path, *done);
+                            }
+                            result
                         })
                         .await?;
                         return match result {
@@ -816,6 +991,87 @@ mod tests {
         received.store(100, Ordering::Relaxed);
         settle(&received, 40, 30);
         assert_eq!(received.load(Ordering::Relaxed), 110);
+    }
+
+    #[test]
+    fn resume_from_a_checkpoint_gives_the_same_full_hash() {
+        // Intervalle d'un bloc pour le test : un état mémorisé par bloc.
+        let data: Vec<u8> = (0..(3 * BLOCK_SIZE + 123) as usize)
+            .map(|i| (i * 31 % 251) as u8)
+            .collect();
+        let expected = *blake3::hash(&data).as_bytes();
+
+        // Première lecture, interrompue après deux blocs.
+        let mut memo = HashMemo::new(BLOCK_SIZE);
+        let mut full = blake3::Hasher::new();
+        for (n, block) in data.chunks(BLOCK_SIZE as usize).take(2).enumerate() {
+            full.update(block);
+            memo.note((n as u64 + 1) * BLOCK_SIZE, &full);
+        }
+        assert!(memo.full().is_none());
+
+        // Reprise au 3e bloc : on repart de l'état après deux blocs.
+        let (start, mut resumed) = memo.start_for(2 * BLOCK_SIZE);
+        assert_eq!(start, 2 * BLOCK_SIZE);
+        resumed.update(&data[start as usize..]);
+        let hash = *resumed.finalize().as_bytes();
+        assert_eq!(hash, expected);
+
+        // Reprise au milieu d'un intervalle : dernier état avant l'offset.
+        assert_eq!(memo.start_for(BLOCK_SIZE + BLOCK_SIZE / 2).0, BLOCK_SIZE);
+        // Rien de mémorisé avant : on relit depuis le début.
+        assert_eq!(memo.start_for(BLOCK_SIZE - 1).0, 0);
+
+        memo.finish(hash);
+        assert_eq!(memo.full(), Some(expected));
+    }
+
+    #[test]
+    fn checkpoints_only_on_the_interval() {
+        let mut memo = HashMemo::new(2 * BLOCK_SIZE);
+        let state = blake3::Hasher::new();
+        memo.note(BLOCK_SIZE, &state);
+        assert_eq!(memo.start_for(10 * BLOCK_SIZE).0, 0);
+        memo.note(2 * BLOCK_SIZE, &state);
+        memo.note(2 * BLOCK_SIZE, &state); // deux fois : un seul état
+        memo.note(6 * BLOCK_SIZE, &state);
+        memo.note(4 * BLOCK_SIZE, &state); // dans le désordre : rangé
+        assert_eq!(memo.checkpoints.len(), 3);
+        assert_eq!(memo.start_for(5 * BLOCK_SIZE).0, 4 * BLOCK_SIZE);
+        assert_eq!(memo.start_for(100 * BLOCK_SIZE).0, 6 * BLOCK_SIZE);
+    }
+
+    #[test]
+    fn verified_file_is_recalled_until_it_changes() {
+        let dir = std::env::temp_dir().join(format!("lugus-recall-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("clip.mov");
+        std::fs::write(&path, b"rushes").unwrap();
+        let old = SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(1_731_000_000);
+        std::fs::File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(old)
+            .unwrap();
+
+        assert!(recall(&path).is_none(), "jamais vérifié");
+        let local = hash_file(&path, None).unwrap();
+        remember(&path, local);
+        assert_eq!(recall(&path), Some(local));
+
+        // Même taille, autre date : on relit.
+        let file = std::fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(old + std::time::Duration::from_secs(60))
+            .unwrap();
+        drop(file);
+        assert!(recall(&path).is_none());
+
+        // Autre taille : on relit aussi.
+        remember(&path, local);
+        std::fs::write(&path, b"rushes modifies").unwrap();
+        assert!(recall(&path).is_none());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
