@@ -14,7 +14,8 @@
 //!    `Block`, chacun suivi de ses octets bruts, puis par `FileDone`.
 //!    Pendant ce temps, le récepteur envoie régulièrement `Status` sur le flux
 //!    de contrôle (octets reçus et vérifiés).
-//! 9. récepteur → `Receipt` sur le flux de contrôle : accusé de réception
+//! 9. récepteur → `Receipt` sur le flux de contrôle : accusé de réception,
+//!    avec la liste des fichiers qui n'ont pas pu être livrés (`failed`)
 //!
 //! L'émetteur ne révèle sa preuve qu'après avoir vérifié celle du récepteur :
 //! un attaquant qui se trompe de code n'apprend rien.
@@ -112,14 +113,56 @@ pub struct Selection {
 /// Accusé de réception, signé par le récepteur.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Receipt {
+    /// Nombre de fichiers reçus et vérifiés.
     pub file_count: u32,
+    /// Octets reçus et vérifiés (les fichiers en échec n'y sont pas).
     pub total_bytes: u64,
     /// BLAKE3 de la liste des hash (format `b3sum`) écrite par le récepteur.
     pub final_hash: Hash,
-    /// Authentifiant : BLAKE3 avec clé (clé de session) de `final_hash`.
-    /// Prouve à l'émetteur que l'accusé vient bien du destinataire authentifié.
-    /// Ce n'est pas une signature vérifiable par un tiers.
+    /// Fichiers choisis qui n'ont pas pu être livrés, avec la raison.
+    pub failed: Vec<FailedFile>,
+    /// Authentifiant : BLAKE3 avec clé (clé de session) de `final_hash` et de
+    /// `failed`. Prouve à l'émetteur que l'accusé vient bien du destinataire
+    /// authentifié. Ce n'est pas une signature vérifiable par un tiers.
     pub mac: Hash,
+}
+
+/// Un fichier choisi qui n'a pas pu être livré.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FailedFile {
+    /// Indice dans `Manifest::files`.
+    pub file: u32,
+    pub reason: FailReason,
+}
+
+/// Pourquoi un fichier n'a pas pu être livré. Ces cas ne concernent qu'un
+/// fichier : les autres continuent. Une coupure réseau ou une erreur d'écriture
+/// sur le disque arrête au contraire toute la session (reprise possible).
+///
+/// Les noms en `snake_case` servent de codes stables pour l'interface.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FailReason {
+    /// Le fichier a changé chez l'émetteur depuis la création du lien.
+    SourceChanged,
+    /// Le fichier ne peut pas être lu chez l'émetteur.
+    SourceUnreadable,
+    /// Un fichier du même nom, différent, existe déjà à destination.
+    ExistsDifferent,
+    /// La relecture du disque de destination ne correspond pas à la source.
+    VerifyFailed,
+}
+
+impl FailReason {
+    /// Code sur un octet, pour l'authentifiant de l'accusé.
+    pub fn code(self) -> u8 {
+        match self {
+            FailReason::SourceChanged => 1,
+            FailReason::SourceUnreadable => 2,
+            FailReason::ExistsDifferent => 3,
+            FailReason::VerifyFailed => 4,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

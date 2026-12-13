@@ -11,8 +11,9 @@ pub mod protocol;
 pub mod session;
 pub mod wire;
 
-/// Version du protocole, annoncée dans le message `Hello`.
-pub const PROTOCOL_VERSION: u8 = 1;
+/// Version du protocole, annoncée dans le message `Hello` et dans le lien.
+/// Version 2 (Lugus 0.4) : l'accusé de réception liste les fichiers en échec.
+pub const PROTOCOL_VERSION: u8 = 2;
 
 /// Identifiant de protocole (ALPN) utilisé par la connexion QUIC.
 pub const ALPN: &[u8] = b"lugus/1";
