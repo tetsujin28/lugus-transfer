@@ -154,7 +154,7 @@ function demoBackend() {
       moved = Math.min(total, moved + step);
       const cap = moved >= total ? total : moved * 0.8;
       checked = Math.min(cap, checked + (moved >= total ? (rate ? step * 2.5 : total / 12) : (rate ? step * 0.9 : total / 34)));
-      handler({ type: "progress", done: Math.round(moved), verified: Math.round(checked), total, path: "direct" });
+      handler({ type: "progress", done: Math.round(moved), verified: Math.round(checked), total, path: window.LUGUS_DEMO_RELAY ? "relay" : "direct" });
       // Les fichiers sont annoncés vérifiés dans l'ordre, selon leur taille réelle.
       while (files && i < files.length && checked >= files.slice(0, i + 1).reduce((a, f) => a + f.size, 0)) {
         handler({ type: "file_verified", path: files[i].path, size: files[i].size, uncached: true }); i++;
@@ -771,8 +771,30 @@ async function showShare(link, code) {
 
 function startProgress(total) {
   S.total = total; S.startT = Date.now(); S.samples = [];
+  S.route = null; S.relaySince = null; S.relayNoted = false;
   $("prog").classList.remove("hidden", "done");
   progress({ done: 0, verified: 0, total, path: "unknown" });
+}
+
+// Délai avant de signaler un relais : au début d'une connexion, iroh passe
+// souvent quelques secondes par un relais avant de trouver le chemin direct.
+const RELAY_NOTICE_MS = 10000;
+
+// Chemin de la connexion : un relais qui dure est signalé (débit souvent plus
+// faible) dans la fenêtre et au journal, puis le retour en direct est noté.
+function trackRoute(path, now) {
+  if (path !== S.route) {
+    if (path === "direct" && S.relayNoted && S.running) log(t("ev_path_direct"));
+    S.route = path;
+    S.relaySince = path === "relay" ? now : null;
+    S.relayNoted = false;
+  }
+  const relay = path === "relay";
+  $("route").classList.toggle("relay", relay);
+  const show = relay && S.running && now - S.relaySince >= RELAY_NOTICE_MS;
+  if (show && !S.relayNoted) { S.relayNoted = true; log(t("ev_path_relay"), "warn"); }
+  $("relayNote").textContent = t("relay_note");
+  $("relayNote").classList.toggle("hidden", !show);
 }
 
 function progress(e) {
@@ -797,6 +819,7 @@ function progress(e) {
   $("eta").textContent = !allMoved && rate > 0 ? fmtTime((e.total - e.done) / rate) : "-";
   $("elapsed").textContent = fmtTime((now - S.startT) / 1000);
   $("route").textContent = pathLabel(e.path);
+  trackRoute(e.path, now);
 
   // Phrase d'état pendant le transfert et la vérification.
   if (!S.running || S.final) return;
@@ -846,6 +869,7 @@ function logFailed(failed) {
 // Fin avec des fichiers en échec : bandeau orange, barre de vérification à sa
 // vraie valeur (les fichiers en échec ne sont pas vérifiés).
 function finishPartial(title, sub, failed, hint, actions) {
+  $("relayNote").classList.add("hidden");
   S.running = false;
   if (S.pick?.side === "recv") closePicker();
   step("done");
@@ -868,6 +892,7 @@ function banner(ok, title, sub, actions) {
 }
 
 function finish(ok, title, sub, actions) {
+  $("relayNote").classList.add("hidden");
   S.running = false;
   if (S.pick?.side === "recv") closePicker();
   if (ok) step("done");
