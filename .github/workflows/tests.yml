@@ -1,0 +1,30 @@
+name: tests
+
+# Tests du moteur (cargo test --workspace --exclude lugus-app) sous Windows et macOS.
+# Ne fabrique aucun installeur et ne publie rien.
+# Ne se lance jamais tout seul : uniquement quand l'étiquette « tests » est
+# posée sur une pull request (la retirer puis la remettre pour relancer).
+on:
+  pull_request:
+    types: [labeled]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    if: github.event.label.name == 'tests'
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: cargo test --workspace --exclude lugus-app
+        run: cargo test --workspace --exclude lugus-app
+      # L'application compile-t-elle ? (vérification seulement, aucun installeur)
+      - name: cargo check -p lugus-app
+        run: cargo check -p lugus-app

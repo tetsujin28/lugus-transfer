@@ -2943,7 +2943,7 @@ checksum = "4050469837a6ff301cd14c1f8f24f88549e6d548f24f64e2148eb0f72cebc51f"
 
 [[package]]
 name = "lugus-app"
-version = "0.3.0"
+version = "0.4.1"
 dependencies = [
  "lugus-core",
  "lugus-store",
@@ -2960,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "lugus-auth"
-version = "0.3.0"
+version = "0.4.1"
 dependencies = [
  "blake3",
  "spake2",
@@ -2969,7 +2969,7 @@ dependencies = [
 
 [[package]]
 name = "lugus-cli"
-version = "0.3.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "clap",
@@ -2980,7 +2980,7 @@ dependencies = [
 
 [[package]]
 name = "lugus-core"
-version = "0.3.0"
+version = "0.4.1"
 dependencies = [
  "postcard",
  "rand 0.8.8",
@@ -2991,7 +2991,7 @@ dependencies = [
 
 [[package]]
 name = "lugus-noctiluca"
-version = "0.3.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "iroh",
@@ -3003,7 +3003,7 @@ dependencies = [
 
 [[package]]
 name = "lugus-store"
-version = "0.3.0"
+version = "0.4.1"
 dependencies = [
  "blake3",
  "chrono",
@@ -3015,7 +3015,7 @@ dependencies = [
 
 [[package]]
 name = "lugus-transfer"
-version = "0.3.0"
+version = "0.4.1"
 dependencies = [
  "anyhow",
  "blake3",
