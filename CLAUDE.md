@@ -2,7 +2,7 @@
 
 Application gratuite de Domingo Olmo Martin (Dom), directeur de la photographie : transfert de rushes directement d'une machine à l'autre, sans serveur à maintenir, avec un lien et un code. Chaque fichier est relu sur le disque de destination, sans le cache du système, et comparé à la source ; un MHL 1.1 est écrit à l'arrivée.
 
-Windows et macOS (binaire universel). Le code doit rester compatible Linux. Licence MIT. Version : v0.4.0 (bêta). App sœur de [Bandua](https://github.com/tetsujin28/bandua) (déchargement) et d'[Ataecina](https://github.com/tetsujin28/ataecina) (récupération).
+Windows et macOS (binaire universel). Le code doit rester compatible Linux. Licence MIT. Version : v0.4.1 (bêta). App sœur de [Bandua](https://github.com/tetsujin28/bandua) (déchargement) et d'[Ataecina](https://github.com/tetsujin28/ataecina) (récupération).
 
 **Lire `docs/ROADMAP.md`** avant tout travail de fond : état du projet, priorités, choix et pistes écartées.
 
@@ -10,12 +10,13 @@ Windows et macOS (binaire universel). Le code doit rester compatible Linux. Lice
 
 - **Ne jamais lancer de compilation GitHub Actions sans que Dom le demande explicitement.** Cela inclut « Run workflow » et la publication d'une Release, qui déclenche aussi la compilation.
 - **Ne rien compiler non plus en local sans son accord.** Vérifier la syntaxe avec `rustfmt` seulement.
+- Les tests sous Windows et macOS se lancent sur GitHub avec `.github/workflows/tests.yml`, uniquement en posant l'étiquette `tests` sur une pull request, et seulement quand Dom le demande. Ce workflow ne fabrique ni ne publie rien.
 - **Toujours passer par une branche et une pull request**, fusionnée par Dom sur GitHub.
 - Quand une tâche peut être faite par un modèle moins puissant (Sonnet, Haiku), **le signaler à Dom avant de la faire**.
 - **Aucun tiret cadratin (caractère U+2014)** dans les textes écrits pour Dom : interface, README, messages de commit. Utiliser virgules, points ou parenthèses.
 - Échanges, commentaires et messages de commit en français.
 - Interface **toujours en trois langues** (français, anglais, espagnol) : toute nouvelle chaîne s'ajoute dans `ui/i18n.js`, dans les trois langues. Les erreurs du moteur restent en français, mais chaque erreur destinée à l'utilisateur porte un code stable (`lugus_core::error::ErrorCode`, avec ses paramètres) : l'interface affiche la chaîne `err_<code>` de `ui/i18n.js`. Un nouveau cas d'erreur reçoit un code et sa chaîne dans les trois langues ; ne jamais renommer un code existant. `ENGINE_ERRORS` dans `ui/app.js` ne sert plus que de secours (erreurs réseau sans code).
-- README : `README.md` (anglais, langue principale), `README.fr.md`, `README.es.md`, à tenir synchronisés, comme le mode d'emploi (`docs/GUIDE.md`, `.fr.md`, `.es.md`). Notes de version en anglais, avec FR et ES repliés.
+- README : `README.md` (anglais, langue principale), `README.fr.md`, `README.es.md`, à tenir synchronisés, comme le mode d'emploi (`docs/GUIDE.md`, `.fr.md`, `.es.md`). Le français vouvoie partout (interface, README, mode d'emploi), l'espagnol tutoie ; `crates/core/tests/ui_texts.rs` le vérifie, avec les mêmes clés et {variables} dans les trois langues. Notes de version en anglais, avec FR et ES repliés.
 - Captures du mode d'emploi : `docs/tools/captures.py` puis `docs/tools/annoter.py` (mode démo, horloge figée). À refaire quand l'interface change. La page d'aide du site se fabrique ensuite avec `tools/build-guides.py` du dépôt `tetsujin28.github.io`.
 - Interface sombre, accent bleu Noctiluca (`#39c6ff`). Le vert et le rouge sont réservés à « vérifié » et « erreur ».
 - Crédits « Lugus Transfer by Domingo Olmo Martin » partout, avertissement de non-responsabilité conservé.

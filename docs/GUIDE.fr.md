@@ -3,7 +3,7 @@
 </p>
 
 <h1 align="center">Lugus Transfer, mode d'emploi</h1>
-<p align="center"><b>Version 0.4.0 (bêta) · Windows et macOS</b></p>
+<p align="center"><b>Version 0.4.1 (bêta) · Windows et macOS</b></p>
 <p align="center">
   <a href="GUIDE.md">English</a> · <b>Français</b> · <a href="GUIDE.es.md">Español</a>
 </p>
@@ -233,7 +233,7 @@ Quand tout est reçu, Lugus Transfer finit de relire les derniers fichiers :
 
 <p align="center"><img src="guide/11_receive_verify_fr.png" width="860" alt="Vérification sur votre disque"></p>
 
-1. La **phrase d'état** affiche *Tout est reçu. Vérification sur ton disque*, avec le pourcentage. Sur de gros fichiers, cela peut prendre quelques minutes : chaque fichier est relu en entier sur le disque, sans le cache du système, et comparé à la source.
+1. La **phrase d'état** affiche *Tout est reçu. Vérification sur votre disque*, avec le pourcentage. Sur de gros fichiers, cela peut prendre quelques minutes : chaque fichier est relu en entier sur le disque, sans le cache du système, et comparé à la source.
 2. La **barre verte** continue jusqu'à 100 %.
 
 ### Étape 5 : MHL et accusé de réception

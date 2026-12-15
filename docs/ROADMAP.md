@@ -1,7 +1,7 @@
 # Lugus Transfer : où j'en suis et ce qui vient
 
 Mes notes de travail sur Lugus Transfer : l'état du projet, mes choix et la suite.
-Dernière mise à jour : 13 décembre 2026 (v0.4.0 : fiabilité, débit à distance, confort d'usage).
+Dernière mise à jour : 15 décembre 2026 (v0.4.1 : harmonisation avec Bandua, vouvoiement et tests des textes).
 
 ## Le projet
 
@@ -15,7 +15,7 @@ C'est l'application sœur de **Bandua** (déchargement), de **Bandua MHL Compani
 
 - Dépôt : https://github.com/tetsujin28/lugus-transfer (public)
 - Site : https://tetsujin28.github.io
-- Version : v0.4.0 (pré-version bêta), préparée le 13 décembre 2026 (v0.3.0 le 22 novembre, v0.2.0 le 16 novembre)
+- Version : v0.4.1 (pré-version bêta), préparée le 15 décembre 2026 : interface française au vouvoiement, tests des textes en trois langues, tests Windows et macOS sur GitHub à la demande (étiquette « tests »). v0.4.0 le 13 décembre, v0.3.0 le 22 novembre, v0.2.0 le 16 novembre
 
 ## Feuille de route, par ordre de priorité
 
