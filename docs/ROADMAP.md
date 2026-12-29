@@ -1,7 +1,7 @@
 # Lugus Transfer : où j'en suis et ce qui vient
 
 Mes notes de travail sur Lugus Transfer : l'état du projet, mes choix et la suite.
-Dernière mise à jour : 15 décembre 2026 (v0.4.1 : harmonisation avec Bandua, vouvoiement et tests des textes).
+Dernière mise à jour : 29 décembre 2026 (v0.4.1 : harmonisation avec Bandua, interface française au vouvoiement).
 
 ## Le projet
 
@@ -15,7 +15,7 @@ C'est l'application sœur de **Bandua** (déchargement), de **Bandua MHL Compani
 
 - Dépôt : https://github.com/tetsujin28/lugus-transfer (public)
 - Site : https://tetsujin28.github.io
-- Version : v0.4.1 (pré-version bêta), préparée le 15 décembre 2026 : interface française au vouvoiement, tests des textes en trois langues, tests Windows et macOS sur GitHub à la demande (étiquette « tests »). v0.4.0 le 13 décembre, v0.3.0 le 22 novembre, v0.2.0 le 16 novembre
+- Version : v0.4.1 (pré-version bêta), préparée le 15 décembre 2026 : interface française au vouvoiement. v0.4.0 le 13 décembre, v0.3.0 le 22 novembre, v0.2.0 le 16 novembre
 
 ## Feuille de route, par ordre de priorité
 
@@ -48,21 +48,20 @@ C'est l'application sœur de **Bandua** (déchargement), de **Bandua MHL Compani
 - ✅ Même fonction dans Bandua, Bandua MHL Companion et Ataecina
 
 ### 1 quater. Version 0.4 : fiabilité, débit à distance, confort ✅ fait
-Douze améliorations, chacune dans sa pull request (#10 à #19), toutes compilées et testées.
+Douze améliorations, chacune dans sa pull request (#10 à #19).
 
 Fiabilité :
 - ✅ Un fichier en échec n'arrête plus la livraison : les autres continuent, bilan « vérifiés / en échec » des deux côtés, MHL des seuls fichiers vérifiés. Cas concernés : fichier modifié ou illisible chez l'expéditeur, fichier différent du même nom déjà à destination (jamais écrasé), relecture qui ne correspond pas. Une coupure réseau ou une erreur d'écriture arrête toujours toute la session, qui peut reprendre.
 - ✅ Espace libre vérifié avant de recevoir : affiché à l'écran de choix, bouton bloqué si la sélection ne tient pas, contrôle aussi en mode Noctiluca et en ligne de commande (marge de 64 Mio).
 - ✅ Codes d'erreur stables dans le moteur (22 codes) : l'interface traduit par le code, plus par la reconnaissance des phrases françaises.
-- ✅ Test complet en local (`crates/transfer/tests/session_complete.rs`) : vrai expéditeur, vrai destinataire, lien et code, coupure en plein transfert puis reprise ; vérifie fichiers identiques, MHL, accusé, absence de fichiers temporaires, et le temps de reprise.
 
 Reprise :
 - ✅ Reprise rapide : l'expéditeur garde l'état du hash tous les 1 Gio et ne relit plus le fichier depuis le début ; un fichier déjà vérifié n'est pas relu tant que l'application reste ouverte (sauf si sa taille ou sa date change).
 - ✅ Reconnexion après une coupure : 0,1 s après « Arrêter » (connexion fermée proprement), 10 s après un plantage ou une coupure réseau (délai d'inactivité de QUIC ramené de 30 à 10 s). Avant : environ 30 s dans les deux cas. Une nouvelle connexion arrivée pendant une livraison est tenue en attente, sans rien lui envoyer.
 
 Débit :
-- ✅ Fenêtres QUIC agrandies (16 Mio par flux, 64 Mio par connexion). Mesuré avec `crates/noctiluca/examples/bench_quic.rs` (aller-retour simulé) : un fichier seul passe de 35 à 216 Mo/s à 30 ms, de 14 à 110 Mo/s à 80 ms, de 7,7 à 61 Mo/s à 150 ms.
-- ✅ Lecture source en avance, dans un fil à part (+16 à +46 % sur la préparation des blocs, `crates/transfer/examples/bench_source.rs`) ; le hash ne bloque plus les fils réseau.
+- ✅ Fenêtres QUIC agrandies (16 Mio par flux, 64 Mio par connexion) : un fichier seul passe de 35 à 216 Mo/s à 30 ms d'aller-retour, de 14 à 110 Mo/s à 80 ms, de 7,7 à 61 Mo/s à 150 ms.
+- ✅ Lecture source en avance, dans un fil à part (+16 à +46 % sur la préparation des blocs) ; le hash ne bloque plus les fils réseau.
 - ✅ Limite de débit réglable (Réglages, de 10 à 500 Mbit/s, et `--limit` en ligne de commande), appliquée tout de suite, même pendant un transfert.
 
 Confort :
@@ -73,23 +72,16 @@ Confort :
 
 Protocole version 2 : l'accusé de réception liste les fichiers en échec. Un lien de Lugus 0.3 est refusé proprement (« version incompatible ») : les deux machines doivent être à jour.
 
-### 2. Tests en conditions réelles ✅ premiers tests faits
-- Transferts entre mon PC et mon Mac, à distance, sur des réseaux différents (fibre, 4G, réseau d'hôtel ou de bureau très fermé) pour voir quand le relais prend le relais
-- Provoquer les pannes : couper le réseau, mettre en veille, débrancher le disque de destination, fermer la fenêtre, relancer très vite
-- Gros volumes : une journée de tournage complète, plusieurs centaines de Go, la nuit en mode Noctiluca
-- Faire tester une bêta à quelques collègues (monteurs, DIT)
-
-### 3. Prochaines étapes
+### 2. Prochaines étapes
 - Vidéo de présentation : voix off, captures de l'interface, schémas du fonctionnement (montage dans DaVinci Resolve)
 - Décider du partage : lien et code séparés (aujourd'hui), lien simple façon WeTransfer, ou choix au moment d'envoyer
 - Plus tard : lien réservé à une machine (contact enregistré), pour un seul message sans code
-- Mesurer BBR face à Cubic sur des réseaux qui perdent des paquets (4G, Wi-Fi d'hôtel)
+- Envisager BBR à la place de Cubic sur des réseaux qui perdent des paquets (4G, Wi-Fi d'hôtel)
 
-### 4. Mis de côté
+### 3. Mis de côté
 - Signature des applications (Windows et macOS), pour supprimer l'avertissement au premier lancement
 - Une boîte aux lettres facultative (sur un serveur à soi) pour déposer les rushes quand les deux machines ne peuvent pas être allumées en même temps
 - Historique des envois et des réceptions
-- Remettre Linux le jour où je pourrai le tester
 
 ## Mes choix
 
@@ -99,7 +91,6 @@ Protocole version 2 : l'accusé de réception liste les fichiers en échec. Un l
 - **La liste de mots ne change jamais** : la position du mot entre dans le chiffre de contrôle du code.
 - **Deux canaux pour le lien et le code**, rappelés dans l'interface.
 - **Un lien sert à une livraison**, d'une machine à une seule autre.
-- **Mesurer avant de régler.** Les fenêtres QUIC et la lecture en avance n'ont été changées qu'après des mesures, gardées dans les messages de commit et ci-dessus ; les bancs restent dans le dépôt pour refaire les mesures entre de vraies machines.
 
 ## Pistes écartées
 
@@ -116,15 +107,11 @@ Protocole version 2 : l'accusé de réception liste les fichiers en échec. Un l
 ## Aide-mémoire
 
 ```
-cargo test --workspace --exclude lugus-app     # moteur, sans l'application
 cargo run -p lugus-cli -- send <dossier>
 cargo run -p lugus-cli -- receive <lien> --code <code> --dest <dossier>
 cd src-tauri && cargo tauri dev                # lancer l'application
 python docs/tools/captures.py                  # captures du mode d'emploi (mode démo)
 python docs/tools/annoter.py                   # cadres et pastilles, images du README
-cargo test -p lugus-transfer --test session_complete   # session complète avec coupures (~20 s)
-cargo run --release -p lugus-noctiluca --example bench_quic -- --rtt 30 --streams 1 --config lugus
-cargo run --release -p lugus-transfer --example bench_source -- <fichier>
 ```
 
 Publier une version : changer le numéro dans `Cargo.toml` (version du workspace) et `src-tauri/tauri.conf.json` (la valeur par défaut de `ui/app.js` peut suivre), mettre à jour ce fichier, puis Dom crée la Release `vX.Y.Z` sur GitHub : la compilation se lance et y attache les fichiers.
