@@ -104,7 +104,6 @@ lugus code [code to check]
 Requires [Rust](https://rustup.rs) 1.91 or later. No npm needed.
 
 ```
-cargo test --workspace --exclude lugus-app
 cargo install tauri-cli --version "^2" --locked
 cd src-tauri
 cargo tauri dev      # run

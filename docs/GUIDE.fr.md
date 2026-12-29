@@ -357,7 +357,7 @@ Pour être trouvé, l'expéditeur publie ses adresses réseau, signées par une 
 Oui, c'est du MHL 1.1 en xxHash64, le standard lu par Silverstack, ShotPut Pro, Hedge et Bandua MHL Companion.
 
 **Lugus Transfer fonctionne-t-il sous Linux ?**
-Pas pour l'instant. Le code reste compatible, mais il n'y a pas de version Linux tant qu'elle ne peut pas être testée. L'outil en ligne de commande peut être compilé sous Linux à partir du code source.
+Pas pour l'instant. Le code reste compatible, mais aucune version Linux n'est proposée pour le moment. L'outil en ligne de commande peut être compilé sous Linux à partir du code source.
 
 ## 11. Avertissement et licence
 

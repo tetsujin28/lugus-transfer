@@ -357,7 +357,7 @@ To be found, the sender publishes its network addresses, signed by a one-time ke
 Yes, it is MHL 1.1 with xxHash64, the standard read by Silverstack, ShotPut Pro, Hedge and Bandua MHL Companion.
 
 **Does Lugus Transfer run on Linux?**
-Not for now. The code stays compatible, but there is no Linux build until it can be tested. The command line tool can be built on Linux from the source code.
+Not for now. The code stays compatible, but no Linux version is offered at the moment. The command line tool can be built on Linux from the source code.
 
 ## 11. Disclaimer and license
 
