@@ -356,9 +356,6 @@ Para que lo encuentren, el remitente publica sus direcciones de red, firmadas co
 **¿El programa del montador puede leer el MHL?**
 Sí, es MHL 1.1 en xxHash64, el estándar que leen Silverstack, ShotPut Pro, Hedge y Bandua MHL Companion.
 
-**¿Funciona Lugus Transfer en Linux?**
-De momento no. El código sigue siendo compatible, pero no hay versión para Linux hasta que se pueda probar. La herramienta de línea de comandos se puede compilar en Linux a partir del código fuente.
-
 ## 11. Aviso y licencia
 
 Lugus Transfer es una herramienta de ayuda para transferir y verificar medios. No sustituye tus propias comprobaciones ni tus procedimientos de copia de seguridad. El software se proporciona «tal cual», sin ninguna garantía. El autor no se hace responsable de ninguna pérdida, corrupción o eliminación de datos, material grabado o soportes, ni de ningún daño directo o indirecto (costes de producción, nuevos rodajes, pérdida de ingresos…) derivado del uso, mal uso o mal funcionamiento del software.

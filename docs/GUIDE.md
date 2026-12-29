@@ -356,9 +356,6 @@ To be found, the sender publishes its network addresses, signed by a one-time ke
 **Can the editor's software read the MHL?**
 Yes, it is MHL 1.1 with xxHash64, the standard read by Silverstack, ShotPut Pro, Hedge and Bandua MHL Companion.
 
-**Does Lugus Transfer run on Linux?**
-Not for now. The code stays compatible, but there is no Linux build until it can be tested. The command line tool can be built on Linux from the source code.
-
 ## 11. Disclaimer and license
 
 Lugus Transfer is a tool to help transfer and verify media. It does not replace your own checks or backup procedures. The software is provided "as is", without any warranty. The author cannot be held responsible for any loss, corruption or deletion of data, footage or media, nor for any direct or indirect damage (production costs, reshoots, loss of income…) resulting from the use, misuse or malfunction of the software.
